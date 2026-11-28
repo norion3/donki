@@ -1,13 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.0 (Player Physics, Gimmick Interaction, Fall Recovery & Phase Transitions - Phase 9)
+ * @version v1.1 (Virtual Jog Diagonal & Ladder Smoothness - Phase 1)
  * @changes
- *   - プレイヤー物理移動・コヨーテタイム＆先行入力ジャンプ・ショートホップ重力・しゃがみ・A案ハイパー電池中アクション許可を実装
- *   - 固定はしご＆50m 電動伸縮はしごのマグネット吸着・伸縮上端追従クランプ・はしごジャンプ脱出を実装
- *   - 50m 反転コンベア押し流し・75m 循環エレベーター乗車／ラップアラウンド安全離脱／隣接島移乗を実装
- *   - 100m 光る杭の歩行／パンチ引き抜き・貫通穴出現・全8本抜き完了時のボス大墜落クリア遷移を実装
- *   - 高所落下（>= 2.30）＆奈落落下（Y < -1.0）時の 1 ダメージ＋直前安全床復帰を実装
- *   - 被ダメージ・ゲームオーバー確定瞬間の GRAVITY 公式スコア1回限定送信（reportFinalScoreOnce）・障害物回避ダウン演出・ステージクリアダンス演出を実装
+ *   - はしご吸着チェックに角度比ゲート（|my| > 0.42 かつ |my| >= |mx| * 0.60）を追加し、左右走り中の誤吸着防止と斜め入力時の滑らかな吸着を両立
+ *   - はしご上下端（0.24ユニット以内・上端は topConnected 必須）での横スムーズ離脱（|mx| > 0.65 かつ |my| < 0.30、着地高は getFloorY() で厳密算出＋fallStartY/wasFalling 同期リセット）を追加
+ *   - しゃがみ判定を角度比ガード（my < -0.60 かつ |my| > |mx| * 1.45）へ更新し、斜め下入力時の意図しない急ブレーキを防止
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -598,6 +595,8 @@ export function updatePlayer(dt) {
 
   const mx = clamp(safeFinite(inputState.moveX, 0), -1, 1);
   const my = clamp(safeFinite(inputState.moveY, 0), -1, 1);
+  const absMx = Math.abs(mx);
+  const absMy = Math.abs(my);
   const simTimeSec = gameState.simTimeSec;
   const isPower = gameState.powerTimer > 0;
   const canJumpAndLadder = !isPower || POWER_UP_ALLOW_JUMP_AND_LADDER;
@@ -637,9 +636,15 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応）
+  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・角度比ゲート付）
   // --------------------------------------------------------------------------
-  if (!player.onLadder && canJumpAndLadder && Math.abs(my) > 0.40 && player.vy <= 1.2) {
+  if (
+    !player.onLadder &&
+    canJumpAndLadder &&
+    absMy > 0.42 &&
+    absMy >= absMx * 0.60 &&
+    player.vy <= 1.2
+  ) {
     const ladders = stageDef.ladders;
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
@@ -649,7 +654,7 @@ export function updatePlayer(dt) {
       const topConnected = isLadderConnectedToTop(lad, simTimeSec);
 
       // 下から上へ登り始める
-      if (my > 0.40 && player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
+      if (my > 0.42 && player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
         player.onLadder = lad;
         player.onElevator = null;
         player.grounded = false;
@@ -661,7 +666,7 @@ export function updatePlayer(dt) {
       }
 
       // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる）
-      if (my < -0.40 && topConnected && player.y >= lad.yTop - 0.45 && player.y <= lad.yTop + 0.45) {
+      if (my < -0.42 && topConnected && player.y >= lad.yTop - 0.45 && player.y <= lad.yTop + 0.45) {
         player.onLadder = lad;
         player.onElevator = null;
         player.y = lad.yTop - 0.14;
@@ -722,13 +727,37 @@ export function updatePlayer(dt) {
       player.grounded = true;
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
+    } else if (topConnected && (lad.yTop - player.y) <= 0.24 && absMx > 0.65 && absMy < 0.30) {
+      // 上端付近での横スムーズ離脱（傾斜床の現在X床高へ厳密着地）
+      const targetFl = stageDef.floors[lad.toFloor];
+      const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yTop;
+      player.y = landY;
+      player.currentFloorIdx = lad.toFloor;
+      player.onLadder = null;
+      player.grounded = true;
+      player.wasFalling = false;
+      player.fallStartY = landY;
+      player.facing = mx > 0 ? 1 : -1;
+      tryRecordCurrentSafePoint(stageDef);
+    } else if ((player.y - lad.yBottom) <= 0.24 && absMx > 0.65 && absMy < 0.30) {
+      // 下端付近での横スムーズ離脱（傾斜床の現在X床高へ厳密着地）
+      const targetFl = stageDef.floors[lad.fromFloor];
+      const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yBottom;
+      player.y = landY;
+      player.currentFloorIdx = lad.fromFloor;
+      player.onLadder = null;
+      player.grounded = true;
+      player.wasFalling = false;
+      player.fallStartY = landY;
+      player.facing = mx > 0 ? 1 : -1;
+      tryRecordCurrentSafePoint(stageDef);
     }
 
     if (world3D.playerGroup) {
       world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, Math.PI, 12, safeDt);
     }
     if (world3D.playerAnim) {
-      if (Math.abs(my) > 0.15) {
+      if (absMy > 0.15) {
         world3D.playerAnim.play('Walking', { timeScale: 1.6 });
       } else {
         world3D.playerAnim.play('Idle');
@@ -740,7 +769,7 @@ export function updatePlayer(dt) {
   // --------------------------------------------------------------------------
   else {
     const maxSpeed = isPower ? PLAYER_POWER_SPEED : PLAYER_MAX_SPEED;
-    player.isCrouching = player.grounded && my < -0.55 && Math.abs(mx) < 0.35;
+    player.isCrouching = player.grounded && my < -0.60 && absMy > absMx * 1.45;
 
     if (player.isCrouching) {
       player.vx = expDamp(player.vx, 0.78, safeDt);
@@ -748,7 +777,7 @@ export function updatePlayer(dt) {
       const targetVx = mx * maxSpeed;
       const accelRate = player.grounded ? 24 : 14;
       player.vx = expLerp(player.vx, targetVx, accelRate, safeDt);
-      if (Math.abs(mx) > 0.10) {
+      if (absMx > 0.10) {
         player.facing = mx > 0 ? 1 : -1;
       }
     }

@@ -1,13 +1,8 @@
 /**
  * dom_ui.js
- * @version v1.0 (Autonomous DOM Mount, Custom SVG UI, Safe Tap & Auto Layout - Phase 12)
+ * @version v1.1 (Virtual Jog 4-Way Dot Angle-Ratio Sync - Phase 2)
  * @changes
- *   - 絵文字を一切使わず全アイコン（音量ON/OFF・リスタート・ライフハート・ボーナス時計・パンチ・ジャンプ・ガイド3種）をカスタムSVG自前描画で自律マウントする mountDOM() を実装
- *   - 改訂設計書v2.1準拠の上段スコア専用30px HUD（操作ボタンなし）と、下段中央最下端 z-index:60 の音量（初期OFF）＆リスタートボタンを実装
- *   - マスター設計書v5.0.0（第7章 7.4）準拠の 8イベント安全タップバインド規格 bindSafeTap()（8イベント stopPropagation・24px指ズレ許容・350ms二重発火防止・touchcancelリセット）を実装
- *   - 前回値キャッシュによる差分 HUD 更新 updateHUD() とゼロアロケーション予約キュー消費のフローティングスコア描画 flushFloatTextQueue() を実装
- *   - visualViewport 同期・--safe-top 環境分岐（isInAppWebView: 52px vs 8px）・キーボード展開時リサイズスキップ・3Dカメラ/レンダラー追従を行う updateLayout() を実装
- *   - オプティカルセンター動的カード配置（rAFデバウンス・開閉競合防止・背景ラバーバンド遮断）対応の showModal() / hideModal() およびステージ遷移バナーを実装
+ *   - setJogDotsState() の4方向ドット発光条件を、上下（|my| > 0.42 かつ |my| >= |mx| * 0.60）および左右（|mx| > 0.22 かつ |mx| >= |my| * 0.35）の対称な角度比条件へ統一し、斜め入力を含むプレイヤー実挙動と視覚フィードバックを100%一致
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -564,15 +559,18 @@ export function updateResetButtonVisibility(visible) {
 }
 
 /**
- * 仮想ジョグ外周の4方向極小ドット（4px）の傾け方向発光を更新（差分のみ）
+ * 仮想ジョグ外周の4方向極小ドット（4px）の傾け方向発光を更新（差分のみ・角度比同期）
  * @param {number} mx -1..+1
  * @param {number} my -1..+1
  */
 export function setJogDotsState(mx, my) {
-  const up = my > 0.32;
-  const down = my < -0.32;
-  const left = mx < -0.25;
-  const right = mx > 0.25;
+  const absMx = Math.abs(mx);
+  const absMy = Math.abs(my);
+
+  const up = my > 0.42 && absMy >= absMx * 0.60;
+  const down = my < -0.42 && absMy >= absMx * 0.60;
+  const left = mx < -0.22 && absMx >= absMy * 0.35;
+  const right = mx > 0.22 && absMx >= absMy * 0.35;
 
   if (up !== jogDotCache.up) {
     jogDotCache.up = up;

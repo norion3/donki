@@ -1,12 +1,8 @@
 /**
  * world.js
- * @version v1.0 (3D Scene, Dynamic 4-Stage Builder, WebGL Loss Guard & Entity Spawners - Phase 6)
+ * @version v1.1 (Self-Hosted Robot GLB Root_Scene Scale Normalization - Phase 2)
  * @changes
- *   - Three.js シーン・カメラ・レンダラー・RoomEnvironment・ライティング（プレイヤー追従シャドウカメラ）構築を実装
- *   - iOS WebKit バックグラウンド放置対策の WebGL コンテキストロスト防護（webglcontextlost / webglcontextrestored）を実装
- *   - 高層4ステージ動的3D地形構築（25m 6層＋左フラット付6F＆タル山＆オイル炉、50m 反転コンベア視覚帯＆電動伸縮はしご、75m 循環リフト＆シャフト＆奈落分離土台、100m ピラミッド＆貫通杭穴プラグ＆中央崩落セグメント）を実装
- *   - 3体キャラクター（プレイヤー／巨大赤ボス／桜ピンクヒロイン）構築および GLTF 非同期ロード（8.5秒タイムアウト＆フォールバックロボット保証）を実装
- *   - O(1) 事前確保パーティクルメッシュプール（96個・ゼロアロケーション再利用）と全エンティティスポナー・安全破棄を実装
+ *   - setupCharactersFromGltf() 内で robo_model.glb の Root_Scene に焼き込まれた 0.35 倍スケールを (1, 1, 1) へ正規化し、updateMatrixWorld(true) を適用して 3 体キャラクターを現行と同一サイズで再現
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -428,6 +424,13 @@ export function setupCharactersFromGltf(gltf) {
   world3D.cachedGltf = gltf || null;
 
   if (gltf && gltf.scene) {
+    // robo_model.glb の Root_Scene に焼き込まれた 0.35 倍スケールを (1, 1, 1) へ正規化
+    const rootSceneNode = gltf.scene.getObjectByName('Root_Scene');
+    if (rootSceneNode) {
+      rootSceneNode.scale.set(1, 1, 1);
+      gltf.scene.updateMatrixWorld(true);
+    }
+
     // 1) プレイヤー（イエローロボット）
     const pModel = SkeletonUtils.clone(gltf.scene);
     pModel.scale.setScalar(0.25);

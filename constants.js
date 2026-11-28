@@ -1,11 +1,8 @@
 /**
  * constants.js
- * @version v1.0 (Initial Gravity Single-Play Build - Phase 1)
+ * @version v1.1 (Self-Hosted Robot GLB Asset URL - Phase 1)
  * @changes
- *   - 公開URL (https://norion3.github.io/donki/) および統一キャッシュバージョン定数を定義
- *   - 高層4ステージ構成（幅10.4 / 高さ14.85 / カメラ黄金比 / 落下ダメージ閾値2.30）の物理・ゲーム定数を定義
- *   - A案ハイパー電池仕様・1〜5周目の難易度スケーリングテーブル・スコア定数を定義
- *   - マスター設計書v5.0.0準拠の PlatformDetector / SafeStorage / escapeHTML / formatScore / 数値防護ユーティリティを実装
+ *   - 3Dロボットモデルの読み込み先 ROBOT_GLTF_URL を外部 CDN (jsDelivr) から GitHub Pages ルート直下配置の自前モデル (${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSION}) へ変更
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -20,9 +17,8 @@ export const MODULE_VERSION = '1';
 /** GitHub Pages 公開ベースURL（完全絶対URL・末尾スラッシュ必須） */
 export const ASSET_BASE_URL = 'https://norion3.github.io/donki/';
 
-/** 3Dロボットモデル GLTF URL（バージョン固定CDN） */
-export const ROBOT_GLTF_URL =
-  'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/RobotExpressive/RobotExpressive.glb';
+/** 3Dロボットモデル GLTF URL（GitHub Pages ルート直下配置の自前モデル） */
+export const ROBOT_GLTF_URL = `${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSION}`;
 
 /** デバッグ機能の3層遮断フラグ（本番リリース時は必ず false） */
 export const ENABLE_DEBUG_TOOLS = false;
