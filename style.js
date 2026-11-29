@@ -1,13 +1,9 @@
 /**
  * style.js
- * @version v1.0 (Self-Contained iOS WebKit Mask & Minimal SVG UI Styles - Phase 11)
+ * @version v1.1 (Debug Stage & Level Selector UI Styles - Phase 3)
  * @changes
- *   - Tailwind CDN を完全撤廃し、main.js から同期実行する自律スタイル注入関数 injectStyles() を実装
- *   - マスター設計書v5.0.0準拠の iOS WebKit 完全マスク CSS（<input>/<textarea> 入力許可例外＆16px 自動ズーム防止付き）を実装
- *   - Canvas 上の GPU フリーズ要因となる backdrop-filter を完全排除し、純粋半透明 rgba() 設計へ統一
- *   - 改訂設計書v2.1準拠の上段 30px スコア専用極薄 HUD（ボタンなし・tabular-nums）と 3px 極細ハイパー電池ゲージを定義
- *   - 下段スリム操作デッキ（左：文字なしミニマル仮想ジョグ／中央最下端 z-index:60：自前SVG音量＆リスタート／右：文字なし自前SVGパンチ＆ジャンプ）と iPhone SE〜Pro Max 向けレスポンシブ最適化を定義
- *   - オプティカルセンター動的カード配置対応のオーバーレイモーダル（ラバーバンド遮断付き）・ステージバナー・フローティングスコア7色トーンを定義
+ *   - 下段中央ユーティリティ直上の #btn-debug（68×26px・z-index:60・SE〜Pro Max 完全非干渉）のスタイルを追加
+ *   - デバッグ用ステージ（4択）＆レベル（5択）選択オーバーレイ #debug-panel（z-index:70・backdrop-filter完全不使用・純半透明ダークパネル）のスタイルを追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -798,7 +794,248 @@ html, body {
 }
 
 /* --------------------------------------------------------------------------
- * 9) 端末サイズ別レスポンシブ最適化（iPhone SE 375px / Pro Max 430px / 低高画面）
+ * 9) デバッグ用 ステージ＆レベル選択 UI（ENABLE_DEBUG_TOOLS=true 時のみDOM生成）
+ *    ※ backdrop-filter 完全不使用・SE〜Pro Max 完全非干渉
+ * -------------------------------------------------------------------------- */
+#btn-debug {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 46px);
+  transform: translateX(-50%);
+  z-index: 60;
+  width: 68px;
+  height: 26px;
+  border-radius: 13px;
+  background-color: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #fcd34d;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+/* 下段ユーティリティの Hit Slop と絶縁しつつ上・左右の押しやすさを確保 */
+#btn-debug::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  bottom: 0;
+  left: -5px;
+  border-radius: 16px;
+}
+
+#btn-debug.pressed {
+  transform: translateX(-50%) scale(0.92);
+  background-color: rgba(30, 41, 59, 0.96);
+}
+
+#btn-debug.is-active {
+  background-color: rgba(120, 53, 15, 0.90);
+  border-color: rgba(253, 224, 71, 0.85);
+  color: #fef08a;
+}
+
+.debug-gear-svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+#debug-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  background-color: rgba(2, 6, 23, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 16px) 16px calc(var(--safe-bottom) + 16px);
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+#debug-panel.is-hidden {
+  display: none;
+}
+
+.debug-card {
+  width: 100%;
+  max-width: 320px;
+  background-color: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 20px;
+  padding: 14px 14px 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.68);
+  touch-action: none;
+}
+
+.debug-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.debug-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #fcd34d;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.debug-title-wrap .debug-gear-svg {
+  width: 15px;
+  height: 15px;
+}
+
+#btn-debug-close {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: rgba(30, 41, 59, 0.90);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+#btn-debug-close::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+}
+
+#btn-debug-close.pressed {
+  transform: scale(0.90);
+  background-color: rgba(51, 65, 85, 0.95);
+}
+
+.debug-close-svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  pointer-events: none;
+}
+
+.debug-section {
+  margin-bottom: 12px;
+}
+
+.debug-section-label {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  margin-bottom: 6px;
+  text-align: left;
+}
+
+.debug-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.debug-level-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.debug-opt-btn {
+  padding: 8px 6px;
+  border-radius: 12px;
+  background-color: rgba(30, 41, 59, 0.84);
+  border: 1.5px solid rgba(148, 163, 184, 0.26);
+  color: #e2e8f0;
+  text-align: center;
+  cursor: pointer;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: transform 0.07s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.debug-opt-btn.pressed {
+  transform: scale(0.94);
+}
+
+.debug-opt-btn.is-selected {
+  background-color: rgba(217, 119, 6, 0.34);
+  border-color: #fbbf24;
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.28);
+}
+
+.debug-opt-code {
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.debug-opt-sub {
+  font-size: 9px;
+  font-weight: 700;
+  color: #94a3b8;
+  line-height: 1.1;
+}
+
+.debug-opt-btn.is-selected .debug-opt-sub {
+  color: #fde68a;
+}
+
+#btn-debug-apply {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #fbbf24 0%, #f97316 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 6px 16px rgba(249, 115, 22, 0.34);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-align: center;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 0.08s ease, filter 0.10s ease;
+}
+
+#btn-debug-apply.pressed {
+  transform: scale(0.96);
+  filter: brightness(1.1);
+}
+
+/* --------------------------------------------------------------------------
+ * 10) 端末サイズ別レスポンシブ最適化（iPhone SE 375px / Pro Max 430px / 低高画面）
  * -------------------------------------------------------------------------- */
 @media (max-width: 380px) {
   :root {

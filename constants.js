@@ -1,8 +1,8 @@
 /**
  * constants.js
- * @version v1.1 (Self-Hosted Robot GLB Asset URL - Phase 1)
+ * @version v1.2 (Enable Debug Tools Flag for Stage/Level Selector - Phase 1)
  * @changes
- *   - 3Dロボットモデルの読み込み先 ROBOT_GLTF_URL を外部 CDN (jsDelivr) から GitHub Pages ルート直下配置の自前モデル (${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSION}) へ変更
+ *   - デバッグ用ステージ＆レベル選択 UI 有効化のため ENABLE_DEBUG_TOOLS を false から true へ変更（本番リリース時に false へ戻すだけで3層遮断完了）
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -21,7 +21,7 @@ export const ASSET_BASE_URL = 'https://norion3.github.io/donki/';
 export const ROBOT_GLTF_URL = `${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSION}`;
 
 /** デバッグ機能の3層遮断フラグ（本番リリース時は必ず false） */
-export const ENABLE_DEBUG_TOOLS = false;
+export const ENABLE_DEBUG_TOOLS = true;
 
 /** 自己ベスト保存用ストレージキー */
 export const STORAGE_KEY_BEST_SCORE = 'robot_tower_dk_gravity_best_v1';

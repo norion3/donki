@@ -1,19 +1,14 @@
 /**
  * world_state.js
- * @version v1.0 (Shared World State, In-Place Pools & Gravity Score Bridge - Phase 3)
+ * @version v1.1 (Debug Mode Official Score Guard - Phase 2)
  * @changes
- *   - 共有ゲーム状態（gameState / player / bossCtrl / stageRuntime / inputState / viewportState）を定義
- *   - 共有エンティティ配列（barrels / enemies / crates / pickups / fireballs / cans / jacks / rivets / particles 等）のインプレース管理および O(1) スワップ削除を実装
- *   - 落下ダメージ復帰用の安全床座標記録（recordPlayerSafePoint）および事前確保バッファを実装
- *   - 世代管理（sessionId）付き非同期タイマー一元登録・完全解放（scheduleSessionTimer / clearAllSessionTimers）を実装
- *   - GRAVITY公式スコア送信（submitGravityScore / reportFinalScoreOnce：確定瞬間1回限定・非負整数防護）を実装
- *   - リトライ・ステージ遷移・初期化用の一元パージ関数（purgeWorldState / prepareStageState / initNewRunState）を実装
- *   - Tier 3→Tier 4 の循環参照を防ぐゼロアロケーション・フローティングテキスト通知キューを実装
+ *   - constants.js から ENABLE_DEBUG_TOOLS をインポートし、デバッグ有効中は reportFinalScoreOnce() での GRAVITY 公式スコア送信を安全スキップする保護ガードを追加
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
 
 import {
+  ENABLE_DEBUG_TOOLS,
   STORAGE_KEY_BEST_SCORE,
   PLAYER_MAX_HP,
   SafeStorage,
@@ -74,9 +69,11 @@ export function submitGravityScore(score) {
 
 /**
  * 1プレイにつき厳格に1回だけ、確定瞬間のスナップショットスコアを送信
+ * ※デバッグ有効時は公式スコア汚染防止のため送信をスキップ
  * @returns {boolean} 実際に送信された場合 true
  */
 export function reportFinalScoreOnce() {
+  if (ENABLE_DEBUG_TOOLS) return false;
   if (gameState.hasReportedScore) return false;
   gameState.hasReportedScore = true;
   const snapshot = Number.isFinite(gameState.score) ? Math.max(0, Math.floor(gameState.score)) : 0;

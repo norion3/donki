@@ -1,13 +1,15 @@
 /**
  * dom_ui.js
- * @version v1.1 (Virtual Jog 4-Way Dot Angle-Ratio Sync - Phase 2)
+ * @version v1.2 (Debug Stage & Level Selector DOM & Panel API - Phase 4)
  * @changes
- *   - setJogDotsState() の4方向ドット発光条件を、上下（|my| > 0.42 かつ |my| >= |mx| * 0.60）および左右（|mx| > 0.22 かつ |mx| >= |my| * 0.35）の対称な角度比条件へ統一し、斜め入力を含むプレイヤー実挙動と視覚フィードバックを100%一致
+ *   - constants.js から ENABLE_DEBUG_TOOLS をインポートし、ENABLE_DEBUG_TOOLS === true の場合のみカスタムSVG歯車付き #btn-debug および 4ステージ×5レベル選択の #debug-panel を DOM マウント（第1層 DOM 生成遮断）
+ *   - デバッグパネルの開閉・選択状態同期用 API（openDebugPanel / closeDebugPanel / isDebugPanelOpen / setDebugSelectionUI）および iOS ラバーバンドスクロール遮断を追加
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
 
 import {
+  ENABLE_DEBUG_TOOLS,
   MAX_DPR,
   POWER_UP_DURATION,
   STAGE_META,
@@ -109,6 +111,19 @@ const SVG_GUIDE_BATTERY =
     '<path d="M13 8.8l-3.2 4.5h2.6l-1.4 4.2 3.6-5h-2.5L13 8.8z" fill="#fef08a" stroke="none"/>' +
   '</svg>';
 
+/** デバッグUI用カスタムSVG（歯車 / 閉じる×：ENABLE_DEBUG_TOOLS=true 時のみ使用） */
+const SVG_DEBUG_GEAR =
+  '<svg class="debug-gear-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="3.2"/>' +
+    '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' +
+  '</svg>';
+
+const SVG_DEBUG_CLOSE =
+  '<svg class="debug-close-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<line x1="6" y1="6" x2="18" y2="18"/>' +
+    '<line x1="18" y1="6" x2="6" y2="18"/>' +
+  '</svg>';
+
 /* ============================================================================
  * 2. 共有 DOM 参照キャッシュ ＆ 内部ステート
  * ========================================================================== */
@@ -154,7 +169,13 @@ export const uiRefs = {
   modalStageVal: null,
   modalGuide: null,
   modalLoading: null,
-  btnStart: null
+  btnStart: null,
+  btnDebug: null,
+  debugPanel: null,
+  btnDebugClose: null,
+  btnDebugApply: null,
+  debugStageBtns: [],
+  debugLevelBtns: []
 };
 
 /** HUD 前回値キャッシュ（変化フレームのみ DOM 更新：第7章 7.4 準拠） */
@@ -178,12 +199,13 @@ const jogDotCache = {
   right: false
 };
 
-/** モーダル開閉競合防止・オプティカルセンター rAF デバウンス状態 */
+/** モーダル開閉競合防止・オプティカルセンター rAF デバウンス・デバッグパネル状態 */
 let isModalOpen = true;
 let modalHideTimerId = null;
 let modalCenterRafId = null;
 let bannerHideTimerId = null;
 let isMounted = false;
+let debugPanelOpen = false;
 
 /** ゼロアロケーション投影用ワークバッファ */
 const _floatProjOut = { x: 0, y: 0, visible: false };
@@ -212,6 +234,59 @@ export function mountDOM() {
   appRoot.id = 'app-root';
 
   const heartsMarkup = SVG_HEART + SVG_HEART + SVG_HEART;
+
+  // 第1層 DOM 生成遮断：ENABLE_DEBUG_TOOLS === true の場合のみデバッグUIを生成
+  const debugMarkup = ENABLE_DEBUG_TOOLS
+    ? '<div id="btn-debug" role="button" tabindex="0" aria-label="デバッグメニュー" aria-expanded="false">' +
+        SVG_DEBUG_GEAR +
+        '<span>DBG</span>' +
+      '</div>' +
+      '<div id="debug-panel" class="is-hidden" role="dialog" aria-modal="true" aria-label="デバッグ ステージ・レベル選択">' +
+        '<div class="debug-card">' +
+          '<div class="debug-header">' +
+            '<div class="debug-title-wrap">' +
+              SVG_DEBUG_GEAR +
+              '<span>DEBUG STAGE / LEVEL</span>' +
+            '</div>' +
+            '<div id="btn-debug-close" role="button" tabindex="0" aria-label="閉じる">' +
+              SVG_DEBUG_CLOSE +
+            '</div>' +
+          '</div>' +
+          '<div class="debug-section">' +
+            '<div class="debug-section-label">STAGE</div>' +
+            '<div class="debug-stage-grid">' +
+              '<div class="debug-opt-btn is-selected" data-debug-stage="0" role="button" tabindex="0" aria-pressed="true">' +
+                '<span class="debug-opt-code">25m</span>' +
+                '<span class="debug-opt-sub">Iron Girders</span>' +
+              '</div>' +
+              '<div class="debug-opt-btn" data-debug-stage="1" role="button" tabindex="0" aria-pressed="false">' +
+                '<span class="debug-opt-code">50m</span>' +
+                '<span class="debug-opt-sub">Conveyor</span>' +
+              '</div>' +
+              '<div class="debug-opt-btn" data-debug-stage="2" role="button" tabindex="0" aria-pressed="false">' +
+                '<span class="debug-opt-code">75m</span>' +
+                '<span class="debug-opt-sub">Elevator</span>' +
+              '</div>' +
+              '<div class="debug-opt-btn" data-debug-stage="3" role="button" tabindex="0" aria-pressed="false">' +
+                '<span class="debug-opt-code">100m</span>' +
+                '<span class="debug-opt-sub">Rivet</span>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="debug-section">' +
+            '<div class="debug-section-label">LEVEL</div>' +
+            '<div class="debug-level-grid">' +
+              '<div class="debug-opt-btn is-selected" data-debug-level="1" role="button" tabindex="0" aria-pressed="true"><span class="debug-opt-code">L1</span></div>' +
+              '<div class="debug-opt-btn" data-debug-level="2" role="button" tabindex="0" aria-pressed="false"><span class="debug-opt-code">L2</span></div>' +
+              '<div class="debug-opt-btn" data-debug-level="3" role="button" tabindex="0" aria-pressed="false"><span class="debug-opt-code">L3</span></div>' +
+              '<div class="debug-opt-btn" data-debug-level="4" role="button" tabindex="0" aria-pressed="false"><span class="debug-opt-code">L4</span></div>' +
+              '<div class="debug-opt-btn" data-debug-level="5" role="button" tabindex="0" aria-pressed="false"><span class="debug-opt-code">L5</span></div>' +
+            '</div>' +
+          '</div>' +
+          '<div id="btn-debug-apply" role="button" tabindex="0">この条件で開始</div>' +
+        '</div>' +
+      '</div>'
+    : '';
 
   appRoot.innerHTML =
     '<div id="game-canvas-container"></div>' +
@@ -323,7 +398,9 @@ export function mountDOM() {
         '<div id="modal-loading">3Dロボットを読み込み中...</div>' +
         '<div id="btn-start" class="is-hidden" role="button" tabindex="0">PLAY START!</div>' +
       '</div>' +
-    '</div>';
+    '</div>' +
+
+    debugMarkup;
 
   document.body.appendChild(appRoot);
 
@@ -370,9 +447,31 @@ export function mountDOM() {
   uiRefs.modalLoading = appRoot.querySelector('#modal-loading');
   uiRefs.btnStart = appRoot.querySelector('#btn-start');
 
+  if (ENABLE_DEBUG_TOOLS) {
+    uiRefs.btnDebug = appRoot.querySelector('#btn-debug');
+    uiRefs.debugPanel = appRoot.querySelector('#debug-panel');
+    uiRefs.btnDebugClose = appRoot.querySelector('#btn-debug-close');
+    uiRefs.btnDebugApply = appRoot.querySelector('#btn-debug-apply');
+    uiRefs.debugStageBtns = Array.from(appRoot.querySelectorAll('[data-debug-stage]'));
+    uiRefs.debugLevelBtns = Array.from(appRoot.querySelectorAll('[data-debug-level]'));
+  } else {
+    uiRefs.btnDebug = null;
+    uiRefs.debugPanel = null;
+    uiRefs.btnDebugClose = null;
+    uiRefs.btnDebugApply = null;
+    uiRefs.debugStageBtns = [];
+    uiRefs.debugLevelBtns = [];
+  }
+
   // モーダル背景での iOS ラバーバンドスクロール完全遮断（第7章 7.3 準拠）
   if (uiRefs.overlayModal) {
     uiRefs.overlayModal.addEventListener('touchmove', (e) => {
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+  }
+
+  if (uiRefs.debugPanel) {
+    uiRefs.debugPanel.addEventListener('touchmove', (e) => {
       if (e.cancelable) e.preventDefault();
     }, { passive: false });
   }
@@ -390,6 +489,7 @@ export function mountDOM() {
 
   isMounted = true;
   isModalOpen = true;
+  debugPanelOpen = false;
   syncSoundButtonUI(isSoundEnabled());
   updateHUD(true);
   scheduleModalCentering();
@@ -844,6 +944,82 @@ export function hideStageBanner() {
   }
   if (uiRefs.stageBanner) {
     uiRefs.stageBanner.classList.remove('is-visible');
+  }
+}
+
+/* ============================================================================
+ * 6.5 デバッグ用 ステージ＆レベル選択パネル制御 API（ENABLE_DEBUG_TOOLS 遮断付）
+ * ========================================================================== */
+
+/**
+ * デバッグ選択パネルが開いているか返す
+ * @returns {boolean}
+ */
+export function isDebugPanelOpen() {
+  return ENABLE_DEBUG_TOOLS && debugPanelOpen;
+}
+
+/**
+ * デバッグパネル内のステージ・レベル選択ボタン強調表示を同期
+ * @param {number} stageIndex 0..3
+ * @param {number} loopNum 1..5
+ */
+export function setDebugSelectionUI(stageIndex, loopNum) {
+  if (!ENABLE_DEBUG_TOOLS) return;
+
+  const safeStage = clamp(Math.floor(safeFinite(stageIndex, 0)), 0, 3);
+  const safeLevel = clamp(Math.floor(safeFinite(loopNum, 1)), 1, 5);
+
+  for (let i = 0; i < uiRefs.debugStageBtns.length; i++) {
+    const btn = uiRefs.debugStageBtns[i];
+    const val = parseInt(btn.dataset.debugStage || '0', 10);
+    const selected = val === safeStage;
+    btn.classList.toggle('is-selected', selected);
+    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  }
+
+  for (let i = 0; i < uiRefs.debugLevelBtns.length; i++) {
+    const btn = uiRefs.debugLevelBtns[i];
+    const val = parseInt(btn.dataset.debugLevel || '1', 10);
+    const selected = val === safeLevel;
+    btn.classList.toggle('is-selected', selected);
+    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  }
+}
+
+/**
+ * デバッグ選択パネルを開く
+ * @param {number} [stageIndex]
+ * @param {number} [loopNum]
+ */
+export function openDebugPanel(stageIndex, loopNum) {
+  if (!ENABLE_DEBUG_TOOLS || !uiRefs.debugPanel) return;
+
+  debugPanelOpen = true;
+  if (stageIndex !== undefined || loopNum !== undefined) {
+    setDebugSelectionUI(
+      stageIndex !== undefined ? stageIndex : gameState.stageIndex,
+      loopNum !== undefined ? loopNum : gameState.loop
+    );
+  }
+  uiRefs.debugPanel.classList.remove('is-hidden');
+  if (uiRefs.btnDebug) {
+    uiRefs.btnDebug.classList.add('is-active');
+    uiRefs.btnDebug.setAttribute('aria-expanded', 'true');
+  }
+}
+
+/**
+ * デバッグ選択パネルを閉じる
+ */
+export function closeDebugPanel() {
+  if (!ENABLE_DEBUG_TOOLS || !uiRefs.debugPanel) return;
+
+  debugPanelOpen = false;
+  uiRefs.debugPanel.classList.add('is-hidden');
+  if (uiRefs.btnDebug) {
+    uiRefs.btnDebug.classList.remove('is-active');
+    uiRefs.btnDebug.setAttribute('aria-expanded', 'false');
   }
 }
 

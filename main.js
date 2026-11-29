@@ -1,19 +1,17 @@
 /**
  * main.js
- * @version v1.0 (App Entry, Single rAF Fixed-Step Loop & 4-Stage Loop Progression - Phase 14)
+ * @version v1.1 (Debug Stage & Level Selector Integration & 3-Layer Guard - Phase 5)
  * @changes
- *   - 同期起動シーケンス（injectStyles() → mountDOM() → initWorld() → initInput() → bindAudioRecoveryEvents() → 8イベント安全タップ接続）を実装
- *   - 動的 import() 経由でも確実に即起動する document.readyState 判定と Layer 1 初期スピナーの 250ms フェードアウト除去を実装
- *   - requestAnimationFrame 単一保証・WebGL コンテキストロスト時のループ停止＆安全復帰・60Hz 基準固定タイムステップ統合ループを実装
- *   - 開始待機状態（isWaitingStart）の進行完全停止とリザルト完全静止後の省電力描画スキップ（リサイズ時1フレーム再描画）を実装
- *   - 4ステージ連続＆周回ループ進行（25m → 50m → 75m → 100m → 次周回 25m）・ゲームオーバー余韻リザルト・1タップ即リスタートを実装
- *   - resize / orientationchange / visualViewport 監視および初回起動次フレームの再レイアウト同期を実装
+ *   - ENABLE_DEBUG_TOOLS === true の場合のみデバッグボタンおよびパネル内操作へ 8 イベント安全タップを接続（第2層イベント遮断）
+ *   - デバッグパネル展開中の物理・タイマー・アニメーション一時停止制御（入力安全解放＋モデルロード完了前ガード付）を追加
+ *   - 任意ステージ（0..3）＆レベル（1..5）へスコア0・HP満タンで即時開始できる jumpToDebugStage()（第3層実行ロジック遮断付）を実装
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
 
 import {
   PHYSICS_SUBSTEPS,
+  PLAYER_MAX_HP,
   STAGE_META,
   ENABLE_DEBUG_TOOLS,
   getLoopDifficulty,
@@ -83,6 +81,10 @@ import {
   finishLoadingUI,
   showStageBanner,
   hideStageBanner,
+  isDebugPanelOpen,
+  setDebugSelectionUI,
+  openDebugPanel,
+  closeDebugPanel,
   flushFloatTextQueue,
   clearFloatTexts,
   updateLayout
@@ -99,11 +101,16 @@ import {
  * ========================================================================== */
 
 let isAppBooted = false;
+let isModelReady = false;
 let animFrameId = null;
 let lastFrameWallMs = 0;
 let idleVisualSec = 0;
 let isGameOverModalShown = false;
 let orientationTimerId = null;
+
+/** デバッグパネル選択中ステート（ENABLE_DEBUG_TOOLS=true 時のみ使用） */
+let debugSelectedStage = 0;
+let debugSelectedLevel = 1;
 
 /** リザルト表示後に省電力静止へ移行するまでの安定待ち時間（秒） */
 const RESULT_SETTLE_DELAY_SEC = 0.85;
@@ -181,6 +188,9 @@ function buildActiveStageScene(showBanner, customBannerSub = '') {
  * @param {boolean} startPlaying true で即時プレイ開始、false でタイトル待機表示
  */
 function startNewGame(startPlaying = true) {
+  if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
+    closeDebugPanel();
+  }
   isGameOverModalShown = false;
   initNewRunState(startPlaying);
 
@@ -275,6 +285,114 @@ function handleGameOverAfterglow() {
 }
 
 /* ============================================================================
+ * 3.5 デバッグ用 ステージ＆レベル即時ワープ・一時停止制御（第2層・第3層遮断付）
+ * ========================================================================== */
+
+/**
+ * 指定ステージ（0..3）＆レベル（1..5）へスコア0・HP満タンで即時開始（第3層遮断付）
+ * @param {number} stageIndex 0..3
+ * @param {number} loopNum 1..5
+ */
+function jumpToDebugStage(stageIndex, loopNum) {
+  if (!ENABLE_DEBUG_TOOLS) return;
+  if (!isModelReady) return;
+
+  const safeStage = clamp(Math.floor(safeFinite(stageIndex, 0)), 0, STAGE_META.length - 1);
+  const safeLevel = clamp(Math.floor(safeFinite(loopNum, 1)), 1, 5);
+
+  closeDebugPanel();
+  isGameOverModalShown = false;
+  hideModal(true);
+
+  gameState.score = 0;
+  gameState.hp = PLAYER_MAX_HP;
+  gameState.maxHp = PLAYER_MAX_HP;
+  gameState.hasReportedScore = false;
+  gameState.simTimeSec = 0;
+
+  prepareStageState(safeStage, safeLevel, 'playing');
+  buildActiveStageScene(true, `DEBUG START · L${safeLevel}`);
+
+  lastFrameWallMs = getNowMs();
+  if (animFrameId === null && !gameState.isContextLost) {
+    startMainLoop();
+  }
+}
+
+/**
+ * デバッグパネルの開閉トグル（展開時は入力解放＆一時停止、閉じる際は安全再開）
+ */
+function toggleDebugPanel() {
+  if (!ENABLE_DEBUG_TOOLS) return;
+  if (!isModelReady) return;
+
+  if (isDebugPanelOpen()) {
+    closeDebugPanel();
+    resetPhysicsAccumulator();
+    lastFrameWallMs = getNowMs();
+    return;
+  }
+
+  resetInputState();
+  resetPhysicsAccumulator();
+  debugSelectedStage = clamp(Math.floor(safeFinite(gameState.stageIndex, 0)), 0, STAGE_META.length - 1);
+  debugSelectedLevel = clamp(Math.floor(safeFinite(gameState.loop, 1)), 1, 5);
+  openDebugPanel(debugSelectedStage, debugSelectedLevel);
+}
+
+/**
+ * デバッグ用 UI へ 8イベント安全タップを接続（第2層イベント遮断）
+ */
+function bindDebugControls() {
+  if (!ENABLE_DEBUG_TOOLS) return;
+
+  bindSafeTap(uiRefs.btnDebug, toggleDebugPanel, { debounceMs: 220 });
+
+  bindSafeTap(
+    uiRefs.btnDebugClose,
+    () => {
+      if (!ENABLE_DEBUG_TOOLS) return;
+      closeDebugPanel();
+      resetPhysicsAccumulator();
+      lastFrameWallMs = getNowMs();
+    },
+    { debounceMs: 220 }
+  );
+
+  for (let i = 0; i < uiRefs.debugStageBtns.length; i++) {
+    const btn = uiRefs.debugStageBtns[i];
+    bindSafeTap(
+      btn,
+      () => {
+        if (!ENABLE_DEBUG_TOOLS) return;
+        const val = parseInt(btn.dataset.debugStage || '0', 10);
+        debugSelectedStage = clamp(safeFinite(val, 0), 0, STAGE_META.length - 1);
+        setDebugSelectionUI(debugSelectedStage, debugSelectedLevel);
+      },
+      { debounceMs: 120 }
+    );
+  }
+
+  for (let i = 0; i < uiRefs.debugLevelBtns.length; i++) {
+    const btn = uiRefs.debugLevelBtns[i];
+    bindSafeTap(
+      btn,
+      () => {
+        if (!ENABLE_DEBUG_TOOLS) return;
+        const val = parseInt(btn.dataset.debugLevel || '1', 10);
+        debugSelectedLevel = clamp(safeFinite(val, 1), 1, 5);
+        setDebugSelectionUI(debugSelectedStage, debugSelectedLevel);
+      },
+      { debounceMs: 120 }
+    );
+  }
+
+  bindSafeTap(uiRefs.btnDebugApply, () => {
+    jumpToDebugStage(debugSelectedStage, debugSelectedLevel);
+  });
+}
+
+/* ============================================================================
  * 4. 固定サブステップ実行 ＆ 単一 rAF メインループ（第4章 4.1〜4.2 厳守）
  * ========================================================================== */
 
@@ -309,6 +427,11 @@ function mainLoop(nowMs) {
   }
   const deltaMs = Math.max(0, safeNow - lastFrameWallMs);
   lastFrameWallMs = safeNow;
+
+  // デバッグパネル展開中は物理・制限時間・アニメーションを一時停止
+  if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
+    return;
+  }
 
   // リザルト完全静止省電力モード（第5章 5.2 準拠：全演出終了後は不要な毎フレーム描画をスキップ）
   if (gameState.phase === 'gameover' && gameState.isResultSettled) {
@@ -402,7 +525,7 @@ function startMainLoop() {
  * ========================================================================== */
 
 /**
- * レイアウト再計算＋入力Rectキャッシュ更新＋省電力静止中の1フレーム再描画
+ * レイアウト再計算＋入力Rectキャッシュ更新＋省電力静止中／一時停止中の1フレーム再描画
  */
 function handleLayoutResize() {
   updateLayout({
@@ -411,7 +534,7 @@ function handleLayoutResize() {
       if (sizeChanged) {
         resetInputState();
       }
-      if (gameState.isResultSettled && !gameState.isContextLost) {
+      if ((gameState.isResultSettled || isDebugPanelOpen()) && !gameState.isContextLost) {
         updateCamera(0.016);
         renderScene();
       }
@@ -523,6 +646,9 @@ function bootApplication() {
     startNewGame(true);
   });
 
+  // デバッグ UI イベント接続（ENABLE_DEBUG_TOOLS === true の場合のみ実行）
+  bindDebugControls();
+
   // 7) レスポンシブリサイズ監視開始
   bindLayoutListeners();
 
@@ -534,6 +660,7 @@ function bootApplication() {
 
   // 9) 3D ロボットモデル（GLTF）を非同期ロード（8.5秒タイムアウト＆フォールバック完全保護）
   loadRobotCharacters(() => {
+    isModelReady = true;
     syncInitialCharacterTransforms(getStageDef(gameState.stageIndex));
     snapCameraToStage();
     finishLoadingUI();
