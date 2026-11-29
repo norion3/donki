@@ -1,10 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.1 (Virtual Jog Diagonal & Ladder Smoothness - Phase 1)
+ * @version v1.2 (Front-Mounted Ladder Player Z-Depth Interpolation - Phase 2)
  * @changes
- *   - はしご吸着チェックに角度比ゲート（|my| > 0.42 かつ |my| >= |mx| * 0.60）を追加し、左右走り中の誤吸着防止と斜め入力時の滑らかな吸着を両立
- *   - はしご上下端（0.24ユニット以内・上端は topConnected 必須）での横スムーズ離脱（|mx| > 0.65 かつ |my| < 0.30、着地高は getFloorY() で厳密算出＋fallStartY/wasFalling 同期リセット）を追加
- *   - しゃがみ判定を角度比ガード（my < -0.60 かつ |my| > |mx| * 1.45）へ更新し、斜め下入力時の意図しない急ブレーキを防止
+ *   - updatePlayer() にて player.onLadder 中は player.z を +1.24、通常時は 0 へ滑らかに指数補間し、world3D.playerGroup.position.set(player.x, player.y, player.z) へ反映して前面配置ハシゴの手前を自然に昇降できるよう対応
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -1029,8 +1027,11 @@ export function updatePlayer(dt) {
   // --------------------------------------------------------------------------
   // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期
   // --------------------------------------------------------------------------
+  const targetZ = player.onLadder ? 1.24 : 0;
+  player.z = expLerp(safeFinite(player.z, 0), targetZ, 22, safeDt);
+
   if (world3D.playerGroup) {
-    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.position.set(player.x, player.y, player.z);
     if (player.invulnTimer > 0) {
       // 時間ベース点滅（120Hz 倍速防止）
       world3D.playerGroup.visible = Math.floor(player.invulnTimer * 18) % 2 === 0;

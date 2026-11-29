@@ -1,8 +1,8 @@
 /**
  * world.js
- * @version v1.1 (Self-Hosted Robot GLB Root_Scene Scale Normalization - Phase 2)
+ * @version v1.2 (Front-Mounted Ladder Depth Alignment - Phase 1)
  * @changes
- *   - setupCharactersFromGltf() 内で robo_model.glb の Root_Scene に焼き込まれた 0.35 倍スケールを (1, 1, 1) へ正規化し、updateMatrixWorld(true) を適用して 3 体キャラクターを現行と同一サイズで再現
+ *   - buildLadderGeometry() のハシゴ配置奥行きを Z = -0.34 から鉄骨トラス前面より手前の Z = +1.02 へ変更し、全4ステージ（固定・50m伸縮はしご共通）での床めり込み・途切れを解消
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -783,7 +783,7 @@ function buildLadderGeometry(lad, ladIndex) {
     : getSharedStandardMat('ladder_rung', { color: 0xe0f2fe, metalness: 0.4, roughness: 0.35 });
 
   const ladRoot = new THREE.Group();
-  ladRoot.position.set(lad.x, lad.yBottom, -0.34);
+  ladRoot.position.set(lad.x, lad.yBottom, 1.02);
 
   if (!isRetract) {
     // 固定はしご

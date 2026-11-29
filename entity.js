@@ -1,13 +1,9 @@
 /**
  * entity.js
- * @version v1.0 (All-4-Stage Gimmicks, Boss AI, Enemies, Fireballs & Bonus Timer - Phase 10)
+ * @version v1.1 (Front-Mounted Ladder Barrel & Fireball Z-Depth Interpolation - Phase 3)
  * @changes
- *   - 25m 6層ボスの4段階タル転がし演出（掴む→持ち上げ→投下）、タル転がり・はしご直下落下・1Fオイル炉点火を実装
- *   - 50m 反転コンベア制御＆警告音、エネルギー缶生成・落下・炉点火、ボス往復巡回を実装
- *   - 75m 循環エレベーター固定物理更新、バウンドジャッキ発射・放物線跳躍・飛び越えボーナス・ハイパー粉砕を実装
- *   - 100m 8本杭の脈動演出、ボス中央威嚇巡回、全杭抜き後のボス約12m大墜落＆着地衝撃演出を実装
- *   - 共通エンティティ（巡回敵・トゲ敵・はしご昇降対応の火の玉ボットAI・木箱＆ハイパー電池/コイン回収・ボーナス制限時間カウントダウン）を実装
- *   - 全エンティティ配列の O(1) スワップ削除（swapRemoveAt）・仮想時計ベース演出・周回難易度スケーリングを徹底
+ *   - updateBarrels() にて 25m タルのハシゴ直下落下中（b.onLadderDrop）は b.z を +1.38、通常時は 0 へ滑らかに指数補間しメッシュ位置へ反映
+ *   - updateFireballs() にて火の玉ボットのハシゴ昇降中（fb.onLadder）は fb.z を +1.28、通常時は 0 へ滑らかに指数補間しメッシュ位置へ反映
  *
  * Tier 3 業務モジュール：全4ステージのギミック・ボス・敵・アイテム・制限時間の統合更新
  */
@@ -507,7 +503,9 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
       continue;
     }
 
-    if (b.mesh) b.mesh.position.set(b.x, b.y, 0);
+    const targetBarrelZ = b.onLadderDrop ? 1.38 : 0;
+    b.z = expLerp(safeFinite(b.z, 0), targetBarrelZ, 22, dt);
+    if (b.mesh) b.mesh.position.set(b.x, b.y, b.z);
 
     // 1) パンチとの衝突判定
     if (punchBox.active && intersectsPointBox2D(b.x, b.y, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
@@ -1098,9 +1096,12 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
       }
     }
 
+    const targetFbZ = fb.onLadder ? 1.28 : 0;
+    fb.z = expLerp(safeFinite(fb.z, 0), targetFbZ, 22, dt);
+
     if (fb.mesh) {
       const bob = Math.abs(Math.sin(simTimeSec * 9.5 + i * 1.3)) * 0.12;
-      fb.mesh.position.set(fb.x, fb.y + bob, 0);
+      fb.mesh.position.set(fb.x, fb.y + bob, fb.z);
       fb.mesh.rotation.y = fb.dir > 0 ? 0.35 : -0.35;
       const outer = fb.mesh.getObjectByName('fireball-outer');
       if (outer) {
