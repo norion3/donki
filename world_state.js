@@ -1,17 +1,16 @@
 /**
  * world_state.js
- * @version v1.1 (Debug Mode Official Score Guard - Phase 2)
+ * @version v1.2 (Stage Score Tracking Flags & Best Score Removal - Phase 2)
  * @changes
- *   - constants.js から ENABLE_DEBUG_TOOLS をインポートし、デバッグ有効中は reportFinalScoreOnce() での GRAVITY 公式スコア送信を安全スキップする保護ガードを追加
+ *   - stageRuntime にノーダメージ判定用 tookDamageInStage・タイム切れ再充填判定用 timedOutInStage・無限湧き得点上限カウンタ spawnedScoreCount を追加し、prepareStageState() で確実に初期化
+ *   - ハイスコア保存撤廃に伴い、bestScore / loadBestScore() / saveBestScore() および未使用の STORAGE_KEY_BEST_SCORE / SafeStorage インポートを削除
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
 
 import {
   ENABLE_DEBUG_TOOLS,
-  STORAGE_KEY_BEST_SCORE,
   PLAYER_MAX_HP,
-  SafeStorage,
   getLoopDifficulty,
   getStageInitialBonus,
   safeFinite,
@@ -25,30 +24,7 @@ import {
 } from './stages.js?v=1';
 
 /* ============================================================================
- * 1. 自己ベスト読み書き（SafeStorage 経由・WebView例外防護）
- * ========================================================================== */
-
-/**
- * 保存済みの自己ベストスコアを安全に読み込む
- * @returns {number}
- */
-export function loadBestScore() {
-  const raw = SafeStorage.get(STORAGE_KEY_BEST_SCORE, '0');
-  const parsed = parseInt(raw || '0', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-}
-
-/**
- * 自己ベストスコアを安全に保存
- * @param {number} score
- */
-export function saveBestScore(score) {
-  const safe = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
-  SafeStorage.set(STORAGE_KEY_BEST_SCORE, safe);
-}
-
-/* ============================================================================
- * 2. GRAVITY 公式スコア送信（第2章 2.2 準拠：確定瞬間1回限定・非負整数）
+ * 1. GRAVITY 公式スコア送信（第2章 2.2 準拠：確定瞬間1回限定・非負整数）
  * ========================================================================== */
 
 /**
@@ -82,7 +58,7 @@ export function reportFinalScoreOnce() {
 }
 
 /* ============================================================================
- * 3. 共有状態オブジェクト（単一参照を維持しプロパティをインプレース更新）
+ * 2. 共有状態オブジェクト（単一参照を維持しプロパティをインプレース更新）
  * ========================================================================== */
 
 /** ゲーム全体進行状態 */
@@ -101,7 +77,6 @@ export const gameState = {
 
   /** スコア・ライフ・ステージ進行 */
   score: 0,
-  bestScore: loadBestScore(),
   hp: PLAYER_MAX_HP,
   maxHp: PLAYER_MAX_HP,
   stageIndex: 0,
@@ -196,6 +171,11 @@ export const stageRuntime = {
   pulledRivetCount: 0,
   totalRivetCount: 0,
 
+  /** ノーダメージ判定・タイム切れ再充填判定・無限湧き得点上限カウンタ */
+  tookDamageInStage: false,
+  timedOutInStage: false,
+  spawnedScoreCount: 0,
+
   /** 50m コンベア状態（インプレース配列） */
   conveyorStates: [],
   /** 50m エネルギー缶スポーンタイマー（インプレース配列） */
@@ -231,7 +211,7 @@ export const viewportState = {
 };
 
 /* ============================================================================
- * 4. 共有エンティティ配列（配列インプレース更新原則：絶対に再代入しない）
+ * 3. 共有エンティティ配列（配列インプレース更新原則：絶対に再代入しない）
  * ========================================================================== */
 
 export const entities = Object.freeze({
@@ -295,7 +275,7 @@ export function clearFloatTextQueue() {
 }
 
 /* ============================================================================
- * 5. インプレース配列操作 ＆ O(1) スワップ削除ユーティリティ
+ * 4. インプレース配列操作 ＆ O(1) スワップ削除ユーティリティ
  * ========================================================================== */
 
 /**
@@ -337,7 +317,7 @@ export function swapRemoveAt(arr, index) {
 }
 
 /* ============================================================================
- * 6. 非同期タイマー完全解放 ＆ 世代管理（第3章 3.3 準拠）
+ * 5. 非同期タイマー完全解放 ＆ 世代管理（第3章 3.3 準拠）
  * ========================================================================== */
 
 const activeTimers = new Set();
@@ -374,7 +354,7 @@ export function clearAllSessionTimers() {
 }
 
 /* ============================================================================
- * 7. 入力フィールドリセット ＆ スコア加算 ＆ 安全床記録ヘルパー
+ * 6. 入力フィールドリセット ＆ スコア加算 ＆ 安全床記録ヘルパー
  * ========================================================================== */
 
 /**
@@ -389,7 +369,7 @@ export function resetInputFields() {
 }
 
 /**
- * スコア加算（NaN防護・A案ハイパー電池中スコア2倍対応・自己ベスト即時保存）
+ * スコア加算（NaN防護・A案ハイパー電池中スコア2倍対応）
  * @param {number} basePoints 基本獲得点
  * @param {number|undefined} wx フローティングテキスト用ワールドX
  * @param {number|undefined} wy フローティングテキスト用ワールドY
@@ -406,10 +386,6 @@ export function addScore(basePoints, wx, wy, label, tone = 'amber', allowPowerDo
   const pts = isPowerDouble ? safeBase * 2 : safeBase;
 
   gameState.score += pts;
-  if (gameState.score > gameState.bestScore) {
-    gameState.bestScore = gameState.score;
-    saveBestScore(gameState.bestScore);
-  }
   gameState.hudDirty = true;
 
   if (Number.isFinite(wx) && Number.isFinite(wy)) {
@@ -450,7 +426,7 @@ export function resolvePlayerRecoveryPoint() {
 }
 
 /* ============================================================================
- * 8. 一元パージ ＆ ステージ／ラン初期化関数（第3章 3.3 準拠）
+ * 7. 一元パージ ＆ ステージ／ラン初期化関数（第3章 3.3 準拠）
  * ========================================================================== */
 
 /**
@@ -520,6 +496,9 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   stageRuntime.isCollapsed = false;
   stageRuntime.pulledRivetCount = 0;
   stageRuntime.totalRivetCount = def.rivets.length;
+  stageRuntime.tookDamageInStage = false;
+  stageRuntime.timedOutInStage = false;
+  stageRuntime.spawnedScoreCount = 0;
   stageRuntime.jackSpawnTimer = Math.max(0.8, diff.jackInterval * 0.65);
   stageRuntime.fireballSpawnTimer = 3.5;
 

@@ -1,8 +1,10 @@
 /**
  * constants.js
- * @version v1.2 (Enable Debug Tools Flag for Stage/Level Selector - Phase 1)
+ * @version v1.3 (Score Balance 4-Tier Overhaul, Anti-Farm Caps & Bonus Timer Tuning - Phase 1)
  * @changes
- *   - デバッグ用ステージ＆レベル選択 UI 有効化のため ENABLE_DEBUG_TOOLS を false から true へ変更（本番リリース時に false へ戻すだけで3層遮断完了）
+ *   - SCORE_VALUES を100点刻み4階層（100/200/300/400）へ整理し、NO_DAMAGE_BONUS (500)・STAGE_CLEAR_BASE (1000)・STAGE_CLEAR_LOOP_STEP (200)・LOOP_CLEAR_BONUS (2000)・LOOP_CLEAR_LOOP_STEP (500) を定義（体当たり逆転用の旧定数を廃止）
+ *   - タイムボーナス初期値（25m:3000 / 50m:3500 / 75m:3500 / 100m:4000）・減少間隔（1.5秒）・緊急再充填値（500）・無限湧き1ステージ得点上限（15個）・LOOP_DIFFICULTY.bonusCap（4000〜5000）および getStageInitialBonus() の周回+500刻み計算へ改訂
+ *   - ハイスコア保存撤廃に伴い不要となった STORAGE_KEY_BEST_SCORE を削除
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -22,9 +24,6 @@ export const ROBOT_GLTF_URL = `${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSIO
 
 /** デバッグ機能の3層遮断フラグ（本番リリース時は必ず false） */
 export const ENABLE_DEBUG_TOOLS = true;
-
-/** 自己ベスト保存用ストレージキー */
-export const STORAGE_KEY_BEST_SCORE = 'robot_tower_dk_gravity_best_v1';
 
 /* ============================================================================
  * 2. タワー寸法・カメラ・描画設定（iPhone縦画面 黄金比最適化）
@@ -114,36 +113,50 @@ export const AFTERGLOW_CLEAR_MS = 1900;
 export const AFTERGLOW_RIVET_COLLAPSE_MS = 2500;
 
 /* ============================================================================
- * 6. スコア ＆ ボーナス制限時間定数
+ * 6. スコア ＆ ボーナス制限時間定数（100点刻み4階層・遅延稼ぎ封鎖対応）
  * ========================================================================== */
 
 export const SCORE_VALUES = Object.freeze({
+  // 階層1 (+100 / ハイパー時 +200)
   JUMP_WOOD_BARREL: 100,
-  JUMP_IRON_BARREL: 150,
+  JUMP_IRON_BARREL: 100,
   JUMP_CAN: 100,
-  JUMP_JACK: 150,
+  JUMP_JACK: 100,
   JUMP_FIREBALL: 100,
-  SMASH_WOOD_BARREL: 200,
-  SMASH_IRON_BARREL: 500,
-  SMASH_CAN: 200,
-  SMASH_JACK: 400,
-  SMASH_FIREBALL: 300,
-  KO_WALKER: 250,
-  KO_SPIKY: 350,
-  STOMP_WALKER: 300,
-  POWER_RAM_BARREL: 300,
-  POWER_RAM_ENEMY: 350,
+  SMASH_WOOD_BARREL: 100,
+  SMASH_CAN: 100,
   CRATE_BREAK: 100,
+
+  // 階層2 (+200 / ハイパー時 +400)
   COIN: 200,
+  KO_WALKER: 200,
+  STOMP_WALKER: 200,
+
+  // 階層3 (+300 / ハイパー時 +600 ※BATTERY取得自体は+300固定)
+  KO_SPIKY: 300,
+  RIVET_PULL: 300,
   BATTERY: 300,
-  RIVET_PULL: 250,
-  STAGE_CLEAR_BASE: 500,
-  LOOP_CLEAR_BONUS: 1500
+
+  // 階層4 (+400 / ハイパー限定のため常に +800)
+  SMASH_IRON_BARREL: 400,
+  SMASH_JACK: 400,
+  SMASH_FIREBALL: 400,
+
+  // クリア・腕前ボーナス（ハイパー2倍対象外）
+  NO_DAMAGE_BONUS: 500,
+  STAGE_CLEAR_BASE: 1000,
+  STAGE_CLEAR_LOOP_STEP: 200,
+  LOOP_CLEAR_BONUS: 2000,
+  LOOP_CLEAR_LOOP_STEP: 500
 });
 
-/** ボーナス制限時間（100ポイント単位で1.8秒ごとに減少、0でタイムアウトダメージ/ミス） */
+/** ボーナス制限時間（100ポイント単位で1.5秒ごとに減少、0でタイムアウト1ダメージ＋500再充填） */
 export const BONUS_TIMER_STEP = 100;
-export const BONUS_TIMER_INTERVAL_SEC = 1.8;
+export const BONUS_TIMER_INTERVAL_SEC = 1.5;
+export const BONUS_TIMER_REFILL = 500;
+
+/** 無限湧きオブジェクト（タル・缶・ジャッキ・火の玉）の1ステージ得点上限個数 */
+export const STAGE_SPAWNED_SCORE_CAP = 15;
 
 /* ============================================================================
  * 7. ステージメタ情報 ＆ 周回難易度スケーリング（1〜5周目）
@@ -155,28 +168,28 @@ export const STAGE_META = Object.freeze([
     code: '25m',
     name: '25m IRON GIRDERS',
     shortDesc: '6層の鉄骨と転がるタルを突破せよ！',
-    baseBonus: 5000
+    baseBonus: 3000
   }),
   Object.freeze({
     index: 1,
     code: '50m',
     name: '50m CONVEYOR FACTORY',
     shortDesc: '反転コンベアと伸縮はしごを攻略せよ！',
-    baseBonus: 6000
+    baseBonus: 3500
   }),
   Object.freeze({
     index: 2,
     code: '75m',
     name: '75m ELEVATOR SHAFT',
     shortDesc: '2系統リフトを乗り継ぎジャッキを回避せよ！',
-    baseBonus: 6000
+    baseBonus: 3500
   }),
   Object.freeze({
     index: 3,
     code: '100m',
     name: '100m RIVET TOWER',
     shortDesc: '8本の光る杭をすべて抜きボスを落とせ！',
-    baseBonus: 7000
+    baseBonus: 4000
   })
 ]);
 
@@ -195,7 +208,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.00,
     jackInterval: 2.35,
     jackSpeedMul: 1.00,
-    bonusCap: 5000
+    bonusCap: 4000
   }),
   Object.freeze({
     loop: 2,
@@ -208,7 +221,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.15,
     jackInterval: 2.00,
     jackSpeedMul: 1.12,
-    bonusCap: 6000
+    bonusCap: 4500
   }),
   Object.freeze({
     loop: 3,
@@ -221,7 +234,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.28,
     jackInterval: 1.72,
     jackSpeedMul: 1.24,
-    bonusCap: 7000
+    bonusCap: 5000
   }),
   Object.freeze({
     loop: 4,
@@ -234,7 +247,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.38,
     jackInterval: 1.50,
     jackSpeedMul: 1.35,
-    bonusCap: 8000
+    bonusCap: 5000
   }),
   Object.freeze({
     loop: 5,
@@ -247,7 +260,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.48,
     jackInterval: 1.30,
     jackSpeedMul: 1.46,
-    bonusCap: 8000
+    bonusCap: 5000
   })
 ]);
 
@@ -263,15 +276,16 @@ export function getLoopDifficulty(loopNum) {
 }
 
 /**
- * ステージ番号と周回数から初期ボーナスタイマー値を算出
+ * ステージ番号と周回数から初期ボーナスタイマー値を算出（周回ごとに+500、上限5000）
  * @param {number} stageIndex
  * @param {number} loopNum
  * @returns {number}
  */
 export function getStageInitialBonus(stageIndex, loopNum) {
   const meta = STAGE_META[stageIndex] || STAGE_META[0];
-  const diff = getLoopDifficulty(loopNum);
-  const scaled = meta.baseBonus + Math.min(3, Math.max(0, loopNum - 1)) * 1000;
+  const safeLoop = Number.isFinite(loopNum) ? Math.max(1, Math.floor(loopNum)) : 1;
+  const diff = getLoopDifficulty(safeLoop);
+  const scaled = meta.baseBonus + (safeLoop - 1) * 500;
   return Math.min(scaled, Math.max(meta.baseBonus, diff.bonusCap));
 }
 

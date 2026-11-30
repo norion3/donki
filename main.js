@@ -1,10 +1,9 @@
 /**
  * main.js
- * @version v1.1 (Debug Stage & Level Selector Integration & 3-Layer Guard - Phase 5)
+ * @version v1.2 (Instant Start Flow & Simple Score-Only Game Over Modal - Phase 7)
  * @changes
- *   - ENABLE_DEBUG_TOOLS === true の場合のみデバッグボタンおよびパネル内操作へ 8 イベント安全タップを接続（第2層イベント遮断）
- *   - デバッグパネル展開中の物理・タイマー・アニメーション一時停止制御（入力安全解放＋モデルロード完了前ガード付）を追加
- *   - 任意ステージ（0..3）＆レベル（1..5）へスコア0・HP満タンで即時開始できる jumpToDebugStage()（第3層実行ロジック遮断付）を実装
+ *   - タイトル待機画面を廃止し、loadRobotCharacters() 完了まで Layer 1 スピナーを維持したうえで、完了直後に startNewGame(true) → handleLayoutResize() → snapCameraToStage() → renderScene() → dismissLoaderSplash() の安全順序でいきなりスタートするよう変更
+ *   - dom_ui.js からのインポートを showGameOverModal へ更新し、handleGameOverAfterglow() をステージ別説明文なしのシンプル得点リザルト表示へ簡素化
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -76,9 +75,8 @@ import {
   bindSafeTap,
   syncSoundButtonUI,
   updateHUD,
-  showModal,
+  showGameOverModal,
   hideModal,
-  finishLoadingUI,
   showStageBanner,
   hideStageBanner,
   isDebugPanelOpen,
@@ -184,8 +182,8 @@ function buildActiveStageScene(showBanner, customBannerSub = '') {
 }
 
 /**
- * 新規ラン（1周目 25m・スコア 0・HP 満タン）を開始またはタイトル待機を構築
- * @param {boolean} startPlaying true で即時プレイ開始、false でタイトル待機表示
+ * 新規ラン（1周目 25m・スコア 0・HP 満タン）を開始または待機背景を構築
+ * @param {boolean} startPlaying true で即時プレイ開始、false でロード待機状態
  */
 function startNewGame(startPlaying = true) {
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
@@ -248,40 +246,14 @@ function handleRivetCollapseAfterglow() {
 }
 
 /**
- * ゲームオーバー余韻完了後のリザルトモーダル表示ハンドラ
+ * ゲームオーバー余韻完了後のシンプル得点リザルトモーダル表示ハンドラ
  */
 function handleGameOverAfterglow() {
   if (gameState.phase !== 'gameover') return;
   isGameOverModalShown = true;
   gameState.resultSettleTimer = 0;
 
-  const meta = STAGE_META[gameState.stageIndex] || STAGE_META[0];
-  let tipHtml =
-    'トゲ敵は<strong class="hl-amber">パンチ</strong>、鉄タルは<strong class="hl-sky">ジャンプ</strong>でかわそう！<br>' +
-    '光る木箱の電池を取ると無敵パンチ＆スコア2倍！';
-
-  if (meta.index === 1) {
-    tipHtml =
-      '50mは<strong class="hl-sky">反転コンベア</strong>の警告音と<strong class="hl-amber">伸縮はしご</strong>のタイミングが鍵！<br>' +
-      '中央の電池を取って一気に突破しよう！';
-  } else if (meta.index === 2) {
-    tipHtml =
-      '75mは<strong class="hl-sky">昇降リフト</strong>を焦らず乗り継ぎ、5Fの<strong class="hl-amber">ジャッキ</strong>を跳び越えよう！<br>' +
-      '高い足場からの落下ダメージにも注意！';
-  } else if (meta.index === 3) {
-    tipHtml =
-      '100mは全8本の<strong class="hl-amber">光る杭</strong>をすべて抜くとクリア！<br>' +
-      '抜いた穴は敵も越えられないのでルート作りに活かそう！';
-  }
-
-  showModal({
-    badge: 'GAME OVER',
-    title: 'ダウンしてしまった！',
-    descHtml: tipHtml,
-    btnText: 'もう一度チャレンジ！',
-    showStats: true,
-    showGuide: false
-  });
+  showGameOverModal(gameState.score);
 }
 
 /* ============================================================================
@@ -578,7 +550,7 @@ function bindLayoutListeners() {
  * ========================================================================== */
 
 /**
- * アプリ全体を同期初期化し、GLTF ロード完了後にタイトル画面を操作可能にする
+ * アプリ全体を同期初期化し、GLTF ロード完了直後に 25m プレイを即時開始する
  */
 function bootApplication() {
   if (isAppBooted) return;
@@ -652,19 +624,19 @@ function bootApplication() {
   // 7) レスポンシブリサイズ監視開始
   bindLayoutListeners();
 
-  // 8) タイトル待機用の 1周目 25m 高層タワー背景を先行構築し、ループ開始＆スピナー除去
+  // 8) ロード完了まで進行停止状態で 25m ステージを先行構築し、Layer 1 スピナーを維持したままループ開始
   initNewRunState(false);
   buildActiveStageScene(false);
   startMainLoop();
-  dismissLoaderSplash();
 
-  // 9) 3D ロボットモデル（GLTF）を非同期ロード（8.5秒タイムアウト＆フォールバック完全保護）
+  // 9) 3D ロボットモデル（GLTF）を非同期ロードし、完了直後に安全順序でいきなりスタート
   loadRobotCharacters(() => {
     isModelReady = true;
-    syncInitialCharacterTransforms(getStageDef(gameState.stageIndex));
-    snapCameraToStage();
-    finishLoadingUI();
+    startNewGame(true);
     handleLayoutResize();
+    snapCameraToStage();
+    renderScene();
+    dismissLoaderSplash();
   });
 }
 

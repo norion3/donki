@@ -1,9 +1,10 @@
 /**
  * dom_ui.js
- * @version v1.2 (Debug Stage & Level Selector DOM & Panel API - Phase 4)
+ * @version v1.3 (Simple Score-Only Game Over Modal & Hidden Initial State - Phase 6)
  * @changes
- *   - constants.js から ENABLE_DEBUG_TOOLS をインポートし、ENABLE_DEBUG_TOOLS === true の場合のみカスタムSVG歯車付き #btn-debug および 4ステージ×5レベル選択の #debug-panel を DOM マウント（第1層 DOM 生成遮断）
- *   - デバッグパネルの開閉・選択状態同期用 API（openDebugPanel / closeDebugPanel / isDebugPanelOpen / setDebugSelectionUI）および iOS ラバーバンドスクロール遮断を追加
+ *   - タイトル画面・遊び方3カラムガイド・説明文・HIGH SCORE・ローディング文言を廃止し、GAME OVER バッジ＋SCORE 数値＋もう一度プレイ ボタンのみのシンプル得点リザルト専用 UI へ刷新
+ *   - いきなりスタート対応のため、mountDOM() 時の初期モーダル状態を isModalOpen = false・#overlay-modal に class="is-hidden" および style="display:none;" を設定して初期非表示化
+ *   - 不要となったタイトルガイド用 SVG・showModal()・finishLoadingUI() を削除し、ゲームオーバー専用表示 API showGameOverModal() を実装
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -87,30 +88,6 @@ const SVG_TIMER =
     '<line x1="7.5" y1="2.2" x2="12.5" y2="2.2"/>' +
   '</svg>';
 
-/** タイトルミニガイド用カスタムSVG（木タル / トゲ敵 / ハイパー電池） */
-const SVG_GUIDE_BARREL =
-  '<svg class="modal-guide-icon" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<rect x="5" y="4" width="14" height="16" rx="4" fill="rgba(217,119,6,0.35)"/>' +
-    '<line x1="5" y1="9" x2="19" y2="9"/>' +
-    '<line x1="5" y1="15" x2="19" y2="15"/>' +
-    '<line x1="12" y1="4" x2="12" y2="20" stroke-opacity="0.6"/>' +
-  '</svg>';
-
-const SVG_GUIDE_SPIKY =
-  '<svg class="modal-guide-icon" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M5 17a7 7 0 0 1 14 0v2H5v-2z" fill="rgba(147,51,234,0.38)"/>' +
-    '<path d="M12 4l1.8 4.8M7.2 6.5l2.2 3.8M16.8 6.5l-2.2 3.8" stroke="#fb7185"/>' +
-    '<circle cx="9.8" cy="14.5" r="1.1" fill="#ffffff" stroke="none"/>' +
-    '<circle cx="14.2" cy="14.5" r="1.1" fill="#ffffff" stroke="none"/>' +
-  '</svg>';
-
-const SVG_GUIDE_BATTERY =
-  '<svg class="modal-guide-icon" viewBox="0 0 24 24" fill="none" stroke="#fde047" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<rect x="6.5" y="5.5" width="11" height="15" rx="2.2" fill="rgba(250,204,21,0.28)"/>' +
-    '<rect x="9.5" y="2.8" width="5" height="2.7" rx="0.8" fill="#fde047"/>' +
-    '<path d="M13 8.8l-3.2 4.5h2.6l-1.4 4.2 3.6-5h-2.5L13 8.8z" fill="#fef08a" stroke="none"/>' +
-  '</svg>';
-
 /** デバッグUI用カスタムSVG（歯車 / 閉じる×：ENABLE_DEBUG_TOOLS=true 時のみ使用） */
 const SVG_DEBUG_GEAR =
   '<svg class="debug-gear-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -161,14 +138,7 @@ export const uiRefs = {
   overlayModal: null,
   modalCard: null,
   modalBadge: null,
-  modalTitle: null,
-  modalDesc: null,
-  modalStats: null,
   modalScoreVal: null,
-  modalBestVal: null,
-  modalStageVal: null,
-  modalGuide: null,
-  modalLoading: null,
   btnStart: null,
   btnDebug: null,
   debugPanel: null,
@@ -200,7 +170,7 @@ const jogDotCache = {
 };
 
 /** モーダル開閉競合防止・オプティカルセンター rAF デバウンス・デバッグパネル状態 */
-let isModalOpen = true;
+let isModalOpen = false;
 let modalHideTimerId = null;
 let modalCenterRafId = null;
 let bannerHideTimerId = null;
@@ -306,7 +276,7 @@ export function mountDOM() {
         '</div>' +
         '<div id="hud-bonus-wrap" aria-label="ボーナス制限時間">' +
           SVG_TIMER +
-          '<span id="hud-bonus">5000</span>' +
+          '<span id="hud-bonus">3000</span>' +
         '</div>' +
       '</div>' +
       '<div id="power-bar-wrap">' +
@@ -341,7 +311,7 @@ export function mountDOM() {
       '</div>' +
     '</div>' +
 
-    // 下段中央最下端ユーティリティドック（z-index: 60・タイトル/リザルト中でも音量操作可能）
+    // 下段中央最下端ユーティリティドック（z-index: 60・リザルト中でも音量操作可能）
     '<div id="utility-dock">' +
       '<div id="btn-sound" class="util-btn" role="button" tabindex="0" data-audio-toggle="true" aria-label="サウンド切替" aria-pressed="false">' +
         SVG_SOUND_OFF +
@@ -351,52 +321,15 @@ export function mountDOM() {
       '</div>' +
     '</div>' +
 
-    // タイトル / 読み込み / リザルト オーバーレイモーダル（backdrop-filter 不使用）
-    '<div id="overlay-modal">' +
+    // シンプル得点リザルト オーバーレイモーダル（初期非表示・backdrop-filter 不使用）
+    '<div id="overlay-modal" class="is-hidden" style="display:none;">' +
       '<div class="modal-card" id="modal-card">' +
-        '<div id="modal-badge" class="modal-badge">3D TOWER ACTION</div>' +
-        '<h1 id="modal-title" class="modal-title">ROBOT TOWER DK</h1>' +
-        '<p id="modal-desc" class="modal-desc">' +
-          '25m・50m・75m・100mの全4ステージを攻略！<br>' +
-          'タルや敵を<strong class="hl-sky">ジャンプ</strong>と<strong class="hl-amber">パンチ</strong>で突破し、<br>' +
-          '最上階の<strong class="hl-pink">ヒロイン</strong>を救出しよう！' +
-        '</p>' +
-
-        '<div id="modal-stats" class="is-hidden">' +
-          '<div class="modal-stat-row">' +
-            '<span class="modal-stat-label">FINAL SCORE</span>' +
-            '<span id="modal-score-val">0</span>' +
-          '</div>' +
-          '<div class="modal-stat-row">' +
-            '<span class="modal-stat-label">HIGH SCORE</span>' +
-            '<span id="modal-best-val">0</span>' +
-          '</div>' +
-          '<div class="modal-stat-row">' +
-            '<span class="modal-stat-label">REACHED</span>' +
-            '<span id="modal-stage-val">LOOP 1 · 25m</span>' +
-          '</div>' +
+        '<div id="modal-badge" class="modal-badge">GAME OVER</div>' +
+        '<div class="modal-score-box">' +
+          '<span class="modal-score-label">SCORE</span>' +
+          '<span id="modal-score-val">0</span>' +
         '</div>' +
-
-        '<div id="modal-guide">' +
-          '<div class="modal-guide-item">' +
-            SVG_GUIDE_BARREL +
-            '<div class="modal-guide-name c-amber">木タル</div>' +
-            '<div class="modal-guide-sub">跳ぶ / 殴る</div>' +
-          '</div>' +
-          '<div class="modal-guide-item">' +
-            SVG_GUIDE_SPIKY +
-            '<div class="modal-guide-name c-purple">トゲ敵</div>' +
-            '<div class="modal-guide-sub">パンチ撃破</div>' +
-          '</div>' +
-          '<div class="modal-guide-item">' +
-            SVG_GUIDE_BATTERY +
-            '<div class="modal-guide-name c-yellow">電池BOX</div>' +
-            '<div class="modal-guide-sub">無敵＆2倍</div>' +
-          '</div>' +
-        '</div>' +
-
-        '<div id="modal-loading">3Dロボットを読み込み中...</div>' +
-        '<div id="btn-start" class="is-hidden" role="button" tabindex="0">PLAY START!</div>' +
+        '<div id="btn-start" role="button" tabindex="0">もう一度プレイ</div>' +
       '</div>' +
     '</div>' +
 
@@ -437,14 +370,7 @@ export function mountDOM() {
   uiRefs.overlayModal = appRoot.querySelector('#overlay-modal');
   uiRefs.modalCard = appRoot.querySelector('#modal-card');
   uiRefs.modalBadge = appRoot.querySelector('#modal-badge');
-  uiRefs.modalTitle = appRoot.querySelector('#modal-title');
-  uiRefs.modalDesc = appRoot.querySelector('#modal-desc');
-  uiRefs.modalStats = appRoot.querySelector('#modal-stats');
   uiRefs.modalScoreVal = appRoot.querySelector('#modal-score-val');
-  uiRefs.modalBestVal = appRoot.querySelector('#modal-best-val');
-  uiRefs.modalStageVal = appRoot.querySelector('#modal-stage-val');
-  uiRefs.modalGuide = appRoot.querySelector('#modal-guide');
-  uiRefs.modalLoading = appRoot.querySelector('#modal-loading');
   uiRefs.btnStart = appRoot.querySelector('#btn-start');
 
   if (ENABLE_DEBUG_TOOLS) {
@@ -488,11 +414,10 @@ export function mountDOM() {
   hudCache.soundOn = null;
 
   isMounted = true;
-  isModalOpen = true;
+  isModalOpen = false;
   debugPanelOpen = false;
   syncSoundButtonUI(isSoundEnabled());
   updateHUD(true);
-  scheduleModalCentering();
 
   return uiRefs;
 }
@@ -648,7 +573,7 @@ export function syncSoundButtonUI(enabled) {
 }
 
 /**
- * 下段中央のリスタートボタン表示／非表示を切替（タイトル待機中は非表示）
+ * 下段中央のリスタートボタン表示／非表示を切替（待機・ロード中は非表示）
  * @param {boolean} visible
  */
 export function updateResetButtonVisibility(visible) {
@@ -752,13 +677,13 @@ export function updateHUD(force = false) {
     if (uiRefs.powerBar) uiRefs.powerBar.style.width = `${powerPct}%`;
   }
 
-  // 6) リスタートボタン表示制御（ロード中・タイトル待機中は非表示、プレイ以降は表示）
+  // 6) リスタートボタン表示制御（ロード中・待機中は非表示、プレイ以降は表示）
   const showReset = !gameState.isWaitingStart && gameState.phase !== 'loading' && gameState.phase !== 'title';
   updateResetButtonVisibility(showReset);
 }
 
 /* ============================================================================
- * 6. オプティカルセンター動的カード配置 ＆ モーダル・ステージバナー制御（第7章 7.3）
+ * 6. オプティカルセンター動的カード配置 ＆ シンプル得点リザルト・バナー制御（第7章 7.3）
  * ========================================================================== */
 
 /**
@@ -780,7 +705,7 @@ export function scheduleModalCentering() {
 
     const safeMinTop = Math.ceil((headerRect ? headerRect.bottom : (viewportState.safeTopPx + 30)) + 12);
     const safeMaxBottom = Math.floor((utilityRect ? utilityRect.top : (vh - viewportState.safeBottomPx - 48)) - 14);
-    const cardH = Math.max(120, cardRect.height || 280);
+    const cardH = Math.max(120, cardRect.height || 190);
 
     // プレイ可視領域中央（75%）＋画面全体中央（25%）のオプティカルセンター
     const visualBandCenter = (safeMinTop + safeMaxBottom) * 0.5;
@@ -796,18 +721,10 @@ export function scheduleModalCentering() {
 }
 
 /**
- * タイトル／リザルトオーバーレイモーダルを表示
- * @param {{
- *   badge?: string,
- *   title?: string,
- *   descHtml?: string,
- *   descText?: string,
- *   btnText?: string,
- *   showStats?: boolean,
- *   showGuide?: boolean
- * }} config
+ * ゲームオーバー時のシンプル得点リザルトモーダルを表示（GAME OVER＋SCORE＋リトライのみ）
+ * @param {number} [score] 表示するスコア（省略時は現在の gameState.score）
  */
-export function showModal(config = {}) {
+export function showGameOverModal(score = gameState.score) {
   if (!uiRefs.overlayModal) return;
 
   if (modalHideTimerId !== null) {
@@ -818,44 +735,14 @@ export function showModal(config = {}) {
   isModalOpen = true;
   uiRefs.overlayModal.style.display = 'flex';
 
-  if (uiRefs.modalBadge && config.badge !== undefined) {
-    uiRefs.modalBadge.textContent = String(config.badge);
+  if (uiRefs.modalBadge) {
+    uiRefs.modalBadge.textContent = 'GAME OVER';
   }
-  if (uiRefs.modalTitle && config.title !== undefined) {
-    uiRefs.modalTitle.textContent = String(config.title);
+  if (uiRefs.modalScoreVal) {
+    uiRefs.modalScoreVal.textContent = formatScore(score, false);
   }
-  if (uiRefs.modalDesc) {
-    if (config.descHtml !== undefined) {
-      uiRefs.modalDesc.innerHTML = config.descHtml;
-    } else if (config.descText !== undefined) {
-      uiRefs.modalDesc.textContent = String(config.descText);
-    }
-  }
-  if (uiRefs.btnStart && config.btnText !== undefined) {
-    uiRefs.btnStart.textContent = String(config.btnText);
-  }
-
-  const showStats = Boolean(config.showStats);
-  const showGuide = config.showGuide !== undefined ? Boolean(config.showGuide) : !showStats;
-
-  if (uiRefs.modalStats) {
-    uiRefs.modalStats.classList.toggle('is-hidden', !showStats);
-  }
-  if (uiRefs.modalGuide) {
-    uiRefs.modalGuide.classList.toggle('is-hidden', !showGuide);
-  }
-
-  if (showStats) {
-    if (uiRefs.modalScoreVal) {
-      uiRefs.modalScoreVal.textContent = formatScore(gameState.score, false);
-    }
-    if (uiRefs.modalBestVal) {
-      uiRefs.modalBestVal.textContent = formatScore(gameState.bestScore, false);
-    }
-    if (uiRefs.modalStageVal) {
-      const meta = STAGE_META[gameState.stageIndex] || STAGE_META[0];
-      uiRefs.modalStageVal.textContent = `LOOP ${Math.max(1, gameState.loop)} · ${meta.code}`;
-    }
+  if (uiRefs.btnStart) {
+    uiRefs.btnStart.textContent = 'もう一度プレイ';
   }
 
   // 次フレームでフェードイン＆オプティカルセンター算出
@@ -892,15 +779,6 @@ export function hideModal(immediate = false) {
       uiRefs.overlayModal.style.display = 'none';
     }
   }, 260);
-}
-
-/**
- * 3Dモデルロード完了後にローディング表示を隠し START ボタンを出現させる
- */
-export function finishLoadingUI() {
-  if (uiRefs.modalLoading) uiRefs.modalLoading.classList.add('is-hidden');
-  if (uiRefs.btnStart) uiRefs.btnStart.classList.remove('is-hidden');
-  scheduleModalCentering();
 }
 
 /**

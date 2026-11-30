@@ -1,9 +1,9 @@
 /**
  * style.js
- * @version v1.1 (Debug Stage & Level Selector UI Styles - Phase 3)
+ * @version v1.2 (Simple Score-Only Game Over Modal Styles - Phase 5)
  * @changes
- *   - 下段中央ユーティリティ直上の #btn-debug（68×26px・z-index:60・SE〜Pro Max 完全非干渉）のスタイルを追加
- *   - デバッグ用ステージ（4択）＆レベル（5択）選択オーバーレイ #debug-panel（z-index:70・backdrop-filter完全不使用・純半透明ダークパネル）のスタイルを追加
+ *   - オーバーレイモーダル（セクション 8）を GAME OVER バッジ＋特大スコア表示（.modal-score-box / .modal-score-label / #modal-score-val）＋リトライボタンのみのシンプルリザルト専用カードスタイルへ整理
+ *   - タイトル画面・説明文・遊び方3カラムガイド・複数統計行・ローディング文言の不要スタイルおよび @keyframes rtdkPulse を削除
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -570,14 +570,14 @@ html, body {
 }
 
 /* --------------------------------------------------------------------------
- * 8) タイトル / 読み込み / リザルト オーバーレイモーダル（第7章 7.3 準拠）
+ * 8) シンプル得点リザルト オーバーレイモーダル（第7章 7.3 準拠）
  *    ※ backdrop-filter 完全禁止・オプティカルセンター動的 padding-top 対応
  * -------------------------------------------------------------------------- */
 #overlay-modal {
   position: absolute;
   inset: 0;
   z-index: 45;
-  background-color: rgba(8, 13, 26, 0.78);
+  background-color: rgba(8, 13, 26, 0.72);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -595,11 +595,11 @@ html, body {
 
 .modal-card {
   width: 100%;
-  max-width: 344px;
+  max-width: 292px;
   background: linear-gradient(180deg, rgba(30, 41, 59, 0.96) 0%, rgba(15, 23, 42, 0.98) 100%);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 24px;
-  padding: 20px 18px 18px;
+  border-radius: 22px;
+  padding: 18px 18px 16px;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
   text-align: center;
   position: relative;
@@ -609,164 +609,49 @@ html, body {
 
 .modal-badge {
   display: inline-block;
-  padding: 3px 11px;
+  padding: 3px 12px;
   border-radius: 9999px;
   background-color: rgba(251, 191, 36, 0.16);
   border: 1px solid rgba(251, 191, 36, 0.42);
   color: #fcd34d;
   font-size: 11px;
   font-weight: 900;
-  letter-spacing: 0.10em;
-  margin-bottom: 8px;
+  letter-spacing: 0.12em;
+  margin-bottom: 12px;
 }
 
-.modal-title {
-  margin: 0 0 8px;
-  font-size: 22px;
-  font-weight: 900;
-  letter-spacing: -0.01em;
-  color: #ffffff;
-  line-height: 1.2;
-}
-
-.modal-desc {
-  margin: 0 0 14px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: #cbd5e1;
-}
-
-.modal-desc strong {
-  font-weight: 800;
-}
-
-.modal-desc .hl-sky   { color: #7dd3fc; }
-.modal-desc .hl-amber { color: #fcd34d; }
-.modal-desc .hl-pink  { color: #f9a8d4; }
-
-/* リザルト統計ブロック */
-#modal-stats {
+/* 得点専用シンプル表示ブロック */
+.modal-score-box {
   background-color: rgba(2, 6, 23, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.10);
   border-radius: 16px;
-  padding: 11px 14px;
+  padding: 12px 14px 14px;
   margin-bottom: 14px;
-}
-
-#modal-stats.is-hidden {
-  display: none;
-}
-
-.modal-stat-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.modal-stat-row + .modal-stat-row {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.modal-stat-label {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #94a3b8;
-}
-
-#modal-score-val {
-  font-size: 20px;
-  font-weight: 900;
-  color: #fbbf24;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-#modal-best-val {
-  font-size: 14px;
-  font-weight: 900;
-  color: #7dd3fc;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-#modal-stage-val {
-  font-size: 12px;
-  font-weight: 800;
-  color: #e2e8f0;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
-}
-
-/* 遊び方 3カラムミニガイド（タイトル時のみ表示） */
-#modal-guide {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-  margin-bottom: 14px;
-}
-
-#modal-guide.is-hidden {
-  display: none;
-}
-
-.modal-guide-item {
-  background-color: rgba(2, 6, 23, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
-  padding: 8px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
-.modal-guide-icon {
-  width: 22px;
-  height: 22px;
-  display: block;
-}
-
-.modal-guide-name {
-  font-size: 11px;
-  font-weight: 900;
-  line-height: 1.1;
-}
-
-.modal-guide-name.c-amber  { color: #fcd34d; }
-.modal-guide-name.c-purple { color: #d8b4fe; }
-.modal-guide-name.c-yellow { color: #fde047; }
-
-.modal-guide-sub {
-  font-size: 9.5px;
-  font-weight: 700;
+.modal-score-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
   color: #94a3b8;
   line-height: 1.1;
 }
 
-/* ローディング表示 */
-#modal-loading {
-  padding: 10px 0;
-  font-size: 13px;
-  font-weight: 800;
-  color: #7dd3fc;
-  letter-spacing: 0.04em;
-  animation: rtdkPulse 1.2s ease-in-out infinite;
+#modal-score-val {
+  font-size: 36px;
+  font-weight: 900;
+  color: #fbbf24;
+  line-height: 1.08;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
-#modal-loading.is-hidden {
-  display: none;
-}
-
-@keyframes rtdkPulse {
-  0%, 100% { opacity: 0.55; }
-  50%      { opacity: 1.0; }
-}
-
-/* スタート／リトライ CTA ボタン（<div role="button">） */
+/* リトライ CTA ボタン（<div role="button">） */
 #btn-start {
   width: 100%;
   padding: 13px 18px;
@@ -775,7 +660,7 @@ html, body {
   border: 1.5px solid rgba(255, 255, 255, 0.32);
   box-shadow: 0 8px 20px rgba(249, 115, 22, 0.34);
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
   letter-spacing: 0.05em;
   text-align: center;
@@ -1139,8 +1024,8 @@ html, body {
     padding: 14px 14px 12px;
   }
 
-  .modal-title {
-    font-size: 19px;
+  #modal-score-val {
+    font-size: 30px;
   }
 }
 `;

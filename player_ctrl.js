@@ -1,8 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.2 (Front-Mounted Ladder Player Z-Depth Interpolation - Phase 2)
+ * @version v1.3 (No-Damage Flag, Loop-Scaled Clear Bonus & Timeout Bonus Guard - Phase 3)
  * @changes
- *   - updatePlayer() にて player.onLadder 中は player.z を +1.24、通常時は 0 へ滑らかに指数補間し、world3D.playerGroup.position.set(player.x, player.y, player.z) へ反映して前面配置ハシゴの手前を自然に昇降できるよう対応
+ *   - hurtPlayer() の実被弾時に stageRuntime.tookDamageInStage = true を記録するよう追加
+ *   - triggerStageClear() にて周回別クリア基礎点（STAGE_CLEAR_BASE + (loop-1)*STAGE_CLEAR_LOOP_STEP）・有効残タイムボーナス（timedOutInStage時は0）・無傷時 NO DAMAGE +500!（wy + 1.25 の2段オフセット表示）を加算するよう更新
+ *   - triggerRivetCollapseClear() にて周回別周回クリア基礎点（LOOP_CLEAR_BONUS + (loop-1)*LOOP_CLEAR_LOOP_STEP）・有効残タイムボーナス（timedOutInStage時は0）・無傷時 NO DAMAGE +500!（wy + 1.50 の2段オフセット表示）を加算するよう更新
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -364,6 +366,7 @@ export function hurtPlayer(knockDir = 0, options = {}) {
     return;
   }
 
+  stageRuntime.tookDamageInStage = true;
   gameState.hp = Math.max(0, gameState.hp - 1);
   gameState.hudDirty = true;
 
@@ -425,9 +428,24 @@ export function triggerStageClear() {
   gameState.isWaitingStart = false;
   gameState.hudDirty = true;
 
-  // ステージクリア基礎点 ＋ 残ボーナス制限時間（ハイパー2倍対象外）
-  const clearBonus = SCORE_VALUES.STAGE_CLEAR_BASE + Math.max(0, Math.floor(gameState.bonusTimer));
+  // 周回別ステージクリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外）
+  const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
+  const stageBase = SCORE_VALUES.STAGE_CLEAR_BASE + extraLoops * SCORE_VALUES.STAGE_CLEAR_LOOP_STEP;
+  const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
+  const clearBonus = stageBase + timeBonus;
   addScore(clearBonus, player.x, player.y + 0.65, `CLEAR +${clearBonus}!`, 'pink', false);
+
+  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.25）で加算表示
+  if (!stageRuntime.tookDamageInStage) {
+    addScore(
+      SCORE_VALUES.NO_DAMAGE_BONUS,
+      player.x,
+      player.y + 1.25,
+      `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
+      'emerald',
+      false
+    );
+  }
 
   sound.playClear(false);
   const fxX = hr ? hr.x : player.x;
@@ -479,9 +497,24 @@ export function triggerRivetCollapseClear() {
   gameState.shakeTimer = 0.42;
   gameState.hudDirty = true;
 
-  // 周回クリアボーナス ＋ 残ボーナス制限時間 ＋ HP+1回復
-  const loopBonus = SCORE_VALUES.LOOP_CLEAR_BONUS + Math.max(0, Math.floor(gameState.bonusTimer));
+  // 周回別周回クリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外） ＋ HP+1回復
+  const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
+  const loopBase = SCORE_VALUES.LOOP_CLEAR_BONUS + extraLoops * SCORE_VALUES.LOOP_CLEAR_LOOP_STEP;
+  const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
+  const loopBonus = loopBase + timeBonus;
   addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.9, `LOOP CLEAR +${loopBonus}!`, 'yellow', false);
+
+  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.50）で加算表示
+  if (!stageRuntime.tookDamageInStage) {
+    addScore(
+      SCORE_VALUES.NO_DAMAGE_BONUS,
+      bossCtrl.x,
+      bossCtrl.y + 1.5,
+      `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
+      'emerald',
+      false
+    );
+  }
   healPlayerOnLoopClear();
 
   sound.playClear(true);
