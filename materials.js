@@ -1,12 +1,8 @@
 /**
  * materials.js
- * @version v1.0 (3D Mesh Factories, Shared Cache & AnimController - Phase 5)
+ * @version v1.2 (InstancedMesh GPU Buffer Dispose Support - Phase 4)
  * @changes
- *   - バージョン固定 ESM CDN (https://esm.sh/three@0.160.0) を単一参照元として再エクスポートし、Import Map 不要で GRAVITY ローダー互換を実現
- *   - 共有ジオメトリ／マテリアルキャッシュ (sharedGeometriesSet / sharedMaterialsSet) と安全破棄 disposeHierarchy() を実装
- *   - 全3Dエンティティ工場（木タル/鉄タル・巡回敵/トゲ敵・火の玉ボット・エネルギー缶・バウンドジャッキ・光る杭・木箱・電池/コイン・オイル炉・ゴールリング・オーラ）を実装
- *   - フォールバックロボット生成 createFallbackRobot()・キャラ色変え tintRobotModel()・アニメーション制御 AnimController を実装
- *   - パーティクル用共有ジオメトリ＆色別共有マテリアル取得ヘルパーを実装
+ *   - disposeHierarchy() にて obj.isInstancedMesh 判定時に obj.dispose() を呼び出す解放処理を追加し、InstancedMesh の instanceMatrix 等 GPU バッファリークを防止
  *
  * Tier 2 機構モジュール：Three.js 単一エントリ・GPUリソース共有キャッシュ・全3Dメッシュ生成工場
  */
@@ -110,7 +106,7 @@ export function getSharedBasicMat(key, params) {
 }
 
 /**
- * 階層内の非共有ジオメトリ・マテリアルのみを安全に解放する（共有キャッシュは完全保護）
+ * 階層内の非共有ジオメトリ・マテリアルおよび InstancedMesh バッファを安全に解放する（共有キャッシュは完全保護）
  * ステージ切替・エンティティ一括破棄時に呼び出すことで GPU メモリリークを防止
  * @param {THREE.Object3D|null|undefined} root
  */
@@ -118,6 +114,11 @@ export function disposeHierarchy(root) {
   if (!root || typeof root.traverse !== 'function') return;
   try {
     root.traverse((obj) => {
+      if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+        try {
+          obj.dispose();
+        } catch (_e) {}
+      }
       if (obj.geometry && !sharedGeometriesSet.has(obj.geometry)) {
         try {
           obj.geometry.dispose();
@@ -305,39 +306,106 @@ export function createEnemyMesh(type = 'walker') {
 
 /**
  * 3) 火の玉ボット（Fireball）メッシュ生成（25m/50m/75m/100m 共通の追跡おじゃま虫）
+ * 白熱コア＋オレンジ炎ボディ＋メイン炎穂先＋3枚サブ炎舌の4層メラメラ炎シルエット
  * @returns {THREE.Group}
  */
 export function createFireballMesh() {
   const group = new THREE.Group();
 
-  // 内側高温コア
-  const coreGeo = getSharedGeometry('fireball_core', () => new THREE.SphereGeometry(0.30, 12, 10));
-  const coreMat = getSharedStandardMat('fireball_core_mat', {
-    color: 0xfef08a,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.9,
-    roughness: 0.2
+  // 1) 白熱インナコア（底面寄りの明るい白黄球）
+  const coreGeo = getSharedGeometry('fireball_core_v2', () => new THREE.SphereGeometry(0.22, 12, 10));
+  const coreMat = getSharedStandardMat('fireball_core_mat_v2', {
+    color: 0xfffbeb,
+    emissive: 0xfde047,
+    emissiveIntensity: 1.0,
+    roughness: 0.15
   });
   const core = new THREE.Mesh(coreGeo, coreMat);
-  core.position.y = 0.36;
+  core.position.set(0, 0.28, 0.04);
   group.add(core);
 
-  // 外側炎オーラ（entity.js で回転・脈動させる）
-  const outerGeo = getSharedGeometry('fireball_outer', () => new THREE.OctahedronGeometry(0.42, 0));
-  const outerMat = getSharedStandardMat('fireball_outer_mat', {
+  // 2) オレンジ炎ボディ（根元のふっくらした丸み）
+  const bodyGeo = getSharedGeometry('fireball_body_v2', () => new THREE.SphereGeometry(0.32, 14, 12));
+  const bodyMat = getSharedStandardMat('fireball_body_mat_v2', {
     color: 0xf97316,
-    emissive: 0xef4444,
+    emissive: 0xea580c,
     emissiveIntensity: 0.65,
     transparent: true,
-    opacity: 0.82,
-    roughness: 0.3
+    opacity: 0.86,
+    roughness: 0.25
   });
-  const outer = new THREE.Mesh(outerGeo, outerMat);
-  outer.name = 'fireball-outer';
-  outer.position.y = 0.40;
-  group.add(outer);
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.position.set(0, 0.30, 0);
+  body.scale.set(1.0, 0.92, 0.95);
+  group.add(body);
 
-  // 視認しやすいコミカルな目
+  // 3) メイン炎の穂先（底面ピボット・entity.js で非周期メラメラ伸縮＆後ろなびき）
+  const mainFlameGroup = new THREE.Group();
+  mainFlameGroup.name = 'fireball-flame-main';
+  mainFlameGroup.position.set(0, 0.30, -0.02);
+
+  const mainOuterGeo = getSharedGeometry('fireball_flame_main_outer', () => {
+    const g = new THREE.ConeGeometry(0.28, 0.72, 10);
+    g.translate(0, 0.36, 0);
+    return g;
+  });
+  const mainOuterMat = getSharedStandardMat('fireball_flame_main_outer_mat', {
+    color: 0xf97316,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.82,
+    transparent: true,
+    opacity: 0.88,
+    roughness: 0.22
+  });
+  mainFlameGroup.add(new THREE.Mesh(mainOuterGeo, mainOuterMat));
+
+  const mainInnerGeo = getSharedGeometry('fireball_flame_main_inner', () => {
+    const g = new THREE.ConeGeometry(0.15, 0.48, 8);
+    g.translate(0, 0.24, 0);
+    return g;
+  });
+  const mainInnerMat = getSharedBasicMat('fireball_flame_main_inner_mat', { color: 0xfef08a });
+  mainFlameGroup.add(new THREE.Mesh(mainInnerGeo, mainInnerMat));
+  group.add(mainFlameGroup);
+
+  // 4) 3枚のサブ炎舌（左右・背後に斜め上向き配置・底面ピボットでチロチロ揺らぎ）
+  const tongueGeo = getSharedGeometry('fireball_tongue_cone', () => {
+    const g = new THREE.ConeGeometry(0.14, 0.44, 8);
+    g.translate(0, 0.22, 0);
+    return g;
+  });
+  const tongueRedMat = getSharedStandardMat('fireball_tongue_red_mat', {
+    color: 0xef4444,
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.85,
+    transparent: true,
+    opacity: 0.86,
+    roughness: 0.22
+  });
+  const tongueAmberMat = getSharedStandardMat('fireball_tongue_amber_mat', {
+    color: 0xfbbf24,
+    emissive: 0xf97316,
+    emissiveIntensity: 0.85,
+    transparent: true,
+    opacity: 0.88,
+    roughness: 0.22
+  });
+
+  const tongueSpecs = [
+    { name: 'fireball-tongue-0', x: -0.20, y: 0.28, z:  0.02, rx:  0.00, rz:  0.32, mat: tongueRedMat },
+    { name: 'fireball-tongue-1', x:  0.20, y: 0.28, z:  0.02, rx:  0.00, rz: -0.32, mat: tongueAmberMat },
+    { name: 'fireball-tongue-2', x:  0.00, y: 0.32, z: -0.18, rx: -0.28, rz:  0.00, mat: tongueRedMat }
+  ];
+  for (let i = 0; i < tongueSpecs.length; i++) {
+    const spec = tongueSpecs[i];
+    const tongue = new THREE.Mesh(tongueGeo, spec.mat);
+    tongue.name = spec.name;
+    tongue.position.set(spec.x, spec.y, spec.z);
+    tongue.rotation.set(spec.rx, 0, spec.rz);
+    group.add(tongue);
+  }
+
+  // 5) 視認しやすいコミカルな目（手前側にくっきり配置）
   const eyeWhiteGeo = getSharedGeometry('fireball_eye_w', () => new THREE.SphereGeometry(0.085, 8, 8));
   const eyePupilGeo = getSharedGeometry('fireball_eye_p', () => new THREE.SphereGeometry(0.048, 8, 8));
   const eyeWhiteMat = getSharedBasicMat('white', { color: 0xffffff });
@@ -345,11 +413,11 @@ export function createFireballMesh() {
 
   [-0.12, 0.12].forEach((ex) => {
     const ew = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
-    ew.position.set(ex, 0.42, 0.27);
+    ew.position.set(ex, 0.34, 0.28);
     group.add(ew);
 
     const ep = new THREE.Mesh(eyePupilGeo, eyePupilMat);
-    ep.position.set(ex, 0.42, 0.33);
+    ep.position.set(ex, 0.34, 0.34);
     group.add(ep);
   });
 

@@ -1,9 +1,10 @@
 /**
  * style.js
- * @version v1.2 (Simple Score-Only Game Over Modal Styles - Phase 5)
+ * @version v1.4 (Home-Bar Safe Jog Zone, Non-Overlapping Utility Hit Slop, Reset Confirm & Power Warning Styles - Phase 7)
  * @changes
- *   - オーバーレイモーダル（セクション 8）を GAME OVER バッジ＋特大スコア表示（.modal-score-box / .modal-score-label / #modal-score-val）＋リトライボタンのみのシンプルリザルト専用カードスタイルへ整理
- *   - タイトル画面・説明文・遊び方3カラムガイド・複数統計行・ローディング文言の不要スタイルおよび @keyframes rtdkPulse を削除
+ *   - #jog-zone の負の margin-bottom (-15px / -12px / -10px) を 0 へ撤廃して iPhone ホームバー領域への侵入をゼロ化し、#jog-base の top 位置調整で右手ボタンとの高さ一致を維持
+ *   - .util-btn::after の透明 Hit Slop を inset: -5px から inset: -3px へ微調整し、390px 幅における #btn-punch との 4px 干渉重複を解消
+ *   - ハイパー電池残り 2.0 秒時の枠点滅警告スタイル（#power-frame.is-active.is-warning）およびリスタート 2 タップ確認待機スタイル（#btn-quick-reset.is-confirm）を追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -114,6 +115,16 @@ html, body {
 
 #power-frame.is-active {
   opacity: 1;
+}
+
+#power-frame.is-active.is-warning {
+  box-shadow: inset 0 0 36px rgba(251, 146, 60, 0.72);
+  animation: rtdkPowerWarn 0.34s ease-in-out infinite alternate;
+}
+
+@keyframes rtdkPowerWarn {
+  0%   { opacity: 0.95; }
+  100% { opacity: 0.28; }
 }
 
 #float-layer {
@@ -352,7 +363,7 @@ html, body {
 }
 
 /* --------------------------------------------------------------------------
- * 6) 下段操作デッキ（スリム＆文字なしミニマルUI：設計書v2.1）
+ * 6) 下段操作デッキ（親指エルゴノミクス最適化 ＆ 非重複 Hit Slop）
  * -------------------------------------------------------------------------- */
 #controls-deck {
   position: absolute;
@@ -369,11 +380,13 @@ html, body {
   pointer-events: none;
 }
 
-/* 左手エリア：文字なしミニマル仮想ジョグ（左端 0〜144px 透明反応ゾーン） */
+/* 左手エリア：ホームバー侵入ゼロ（margin-bottom: 0）・上側透明反応域 +18px 拡張・右手ボタン高さ一致 */
 #jog-zone {
   position: relative;
-  width: 144px;
-  height: var(--deck-height);
+  width: 146px;
+  height: calc(var(--deck-height) + 18px);
+  margin-left: 3px;
+  margin-bottom: 0;
   flex-shrink: 0;
   pointer-events: auto;
   touch-action: none;
@@ -382,9 +395,9 @@ html, body {
 #jog-base {
   position: absolute;
   left: 50%;
-  top: 50%;
-  width: 98px;
-  height: 98px;
+  top: calc(50% + 12px);
+  width: 96px;
+  height: 96px;
   border-radius: 9999px;
   transform: translate(-50%, -50%);
   background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.12), rgba(15, 23, 42, 0.48));
@@ -428,13 +441,13 @@ html, body {
   box-shadow: 0 0 6px rgba(56, 189, 248, 0.9);
 }
 
-/* 右手エリア：文字なしカスタムSVGパンチ(60px) ＆ ジャンプ(72px) */
+/* 右手エリア：文字なしカスタムSVGパンチ(62px) ＆ ジャンプ(70px)・約15°の自然な親指弧 */
 #right-controls {
   position: relative;
-  width: 146px;
+  width: 152px;
   height: var(--deck-height);
   flex-shrink: 0;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
 }
 
@@ -446,16 +459,17 @@ html, body {
   justify-content: center;
   padding: 0;
   cursor: pointer;
+  pointer-events: auto;
   touch-action: none;
   transition: transform 0.06s ease, box-shadow 0.06s ease, filter 0.08s ease;
   box-shadow: 0 5px 0 rgba(0, 0, 0, 0.42), 0 8px 16px rgba(0, 0, 0, 0.34), inset 0 1.5px 2px rgba(255, 255, 255, 0.42);
 }
 
-/* 透明 Hit Slop（見た目を邪魔せず快適タップ領域を確保） */
+/* 非重複・完全絶縁の透明 Hit Slop（ジャンプ⇔パンチ隙間 9.7px に対し合計 8px で完全分離） */
 .action-btn::after {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: -4px;
   border-radius: 9999px;
 }
 
@@ -466,20 +480,20 @@ html, body {
 }
 
 #btn-punch {
-  left: 4px;
-  top: 6px;
-  width: 60px;
-  height: 60px;
+  right: 89px;
+  bottom: 35px;
+  width: 62px;
+  height: 62px;
   background: radial-gradient(circle at 30% 28%, rgba(251, 191, 36, 0.92), rgba(234, 88, 12, 0.88) 72%, rgba(185, 28, 28, 0.90));
   border: 2px solid rgba(254, 243, 199, 0.78);
   color: #ffffff;
 }
 
 #btn-jump {
-  right: 8px;
-  bottom: 8px;
-  width: 72px;
-  height: 72px;
+  right: 12px;
+  bottom: 11px;
+  width: 70px;
+  height: 70px;
   background: radial-gradient(circle at 30% 28%, rgba(56, 189, 248, 0.92), rgba(37, 99, 235, 0.88) 72%, rgba(67, 56, 202, 0.90));
   border: 2px solid rgba(224, 242, 254, 0.82);
   color: #ffffff;
@@ -534,11 +548,11 @@ html, body {
   transition: transform 0.08s ease, border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
-/* 44px 相当の透明 Hit Slop（SE 375px でも左右操作域と完全絶縁） */
+/* 40px 相当の透明 Hit Slop（390px 端末でも左右操作域と完全絶縁・パンチ重複ゼロ） */
 .util-btn::after {
   content: "";
   position: absolute;
-  inset: -5px;
+  inset: -3px;
   border-radius: 9999px;
 }
 
@@ -556,6 +570,13 @@ html, body {
 
 #btn-quick-reset {
   color: #cbd5e1;
+}
+
+#btn-quick-reset.is-confirm {
+  color: #fef08a;
+  border-color: rgba(249, 115, 22, 0.88);
+  background-color: rgba(154, 52, 18, 0.90);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.48), 0 3px 10px rgba(0, 0, 0, 0.42);
 }
 
 .util-btn.is-hidden {
@@ -929,9 +950,13 @@ html, body {
 
   #jog-zone {
     width: 136px;
+    height: calc(var(--deck-height) + 18px);
+    margin-left: 2px;
+    margin-bottom: 0;
   }
 
   #jog-base {
+    top: calc(50% + 10px);
     width: 90px;
     height: 90px;
   }
@@ -942,27 +967,28 @@ html, body {
   }
 
   #right-controls {
-    width: 138px;
+    width: 142px;
   }
 
   #btn-punch {
-    left: 2px;
-    top: 4px;
+    right: 84px;
+    bottom: 32px;
     width: 58px;
     height: 58px;
   }
 
   #btn-jump {
-    right: 6px;
-    bottom: 6px;
-    width: 70px;
-    height: 70px;
+    right: 10px;
+    bottom: 10px;
+    width: 66px;
+    height: 66px;
   }
 }
 
 @media (min-width: 420px) {
   #jog-zone {
     width: 152px;
+    margin-left: 4px;
   }
 
   #jog-base {
@@ -971,7 +997,21 @@ html, body {
   }
 
   #right-controls {
-    width: 152px;
+    width: 162px;
+  }
+
+  #btn-punch {
+    right: 96px;
+    bottom: 36px;
+    width: 64px;
+    height: 64px;
+  }
+
+  #btn-jump {
+    right: 14px;
+    bottom: 12px;
+    width: 72px;
+    height: 72px;
   }
 }
 
@@ -982,9 +1022,13 @@ html, body {
 
   #jog-zone {
     width: 126px;
+    height: calc(var(--deck-height) + 14px);
+    margin-left: 2px;
+    margin-bottom: 0;
   }
 
   #jog-base {
+    top: calc(50% + 8px);
     width: 80px;
     height: 80px;
   }
@@ -999,13 +1043,15 @@ html, body {
   }
 
   #btn-punch {
-    top: 3px;
+    right: 74px;
+    bottom: 26px;
     width: 48px;
     height: 48px;
   }
 
   #btn-jump {
-    bottom: 4px;
+    right: 8px;
+    bottom: 6px;
     width: 58px;
     height: 58px;
   }

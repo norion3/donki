@@ -1,9 +1,9 @@
 /**
  * world_state.js
- * @version v1.2 (Stage Score Tracking Flags & Best Score Removal - Phase 2)
+ * @version v1.3 (Afterglow Pause Timer & Extended Strong-Ref Purge - Phase 3)
  * @changes
- *   - stageRuntime にノーダメージ判定用 tookDamageInStage・タイム切れ再充填判定用 timedOutInStage・無限湧き得点上限カウンタ spawnedScoreCount を追加し、prepareStageState() で確実に初期化
- *   - ハイスコア保存撤廃に伴い、bestScore / loadBestScore() / saveBestScore() および未使用の STORAGE_KEY_BEST_SCORE / SafeStorage インポートを削除
+ *   - デバッグパネル展開中やバックグラウンド離脱中にも安全に一時停止できる余韻タイマー gameState.afterglowTimer（秒）を追加し、purgeWorldState() / prepareStageState() で確実に 0 へ初期化
+ *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ lastLadder と _flameRefs を追加
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -94,6 +94,7 @@ export const gameState = {
   powerTimer: 0,
   hitstopTimer: 0,
   shakeTimer: 0,
+  afterglowTimer: 0,
 
   /** GRAVITY公式スコア送信済みガード */
   hasReportedScore: false,
@@ -279,7 +280,7 @@ export function clearFloatTextQueue() {
  * ========================================================================== */
 
 /**
- * 配列要素内の強参照（mesh / ladder / ref 等）を切ってからインプレースで空にする
+ * 配列要素内の強参照（mesh / ladder / lastLadder / shaft / ref / _flameRefs 等）を切ってからインプレースで空にする
  * @param {Array<object>} arr
  */
 export function clearArrayInPlace(arr) {
@@ -289,8 +290,10 @@ export function clearArrayInPlace(arr) {
     if (item && typeof item === 'object') {
       if ('mesh' in item) item.mesh = null;
       if ('ladder' in item) item.ladder = null;
+      if ('lastLadder' in item) item.lastLadder = null;
       if ('shaft' in item) item.shaft = null;
       if ('ref' in item) item.ref = null;
+      if ('_flameRefs' in item) item._flameRefs = null;
     }
   }
   arr.length = 0;
@@ -308,7 +311,9 @@ export function swapRemoveAt(arr, index) {
   if (removed && typeof removed === 'object') {
     if ('mesh' in removed) removed.mesh = null;
     if ('ladder' in removed) removed.ladder = null;
+    if ('lastLadder' in removed) removed.lastLadder = null;
     if ('ref' in removed) removed.ref = null;
+    if ('_flameRefs' in removed) removed._flameRefs = null;
   }
   if (index !== lastIdx) {
     arr[index] = arr[lastIdx];
@@ -435,6 +440,7 @@ export function resolvePlayerRecoveryPoint() {
  */
 export function purgeWorldState() {
   gameState.sessionId += 1;
+  gameState.afterglowTimer = 0;
   clearAllSessionTimers();
   resetInputFields();
   clearFloatTextQueue();
@@ -487,6 +493,7 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   gameState.powerTimer = 0;
   gameState.hitstopTimer = 0;
   gameState.shakeTimer = 0;
+  gameState.afterglowTimer = 0;
   gameState.hudDirty = true;
 
   // ステージランタイム更新

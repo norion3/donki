@@ -1,10 +1,9 @@
 /**
  * input.js
- * @version v1.1 (Virtual Jog Square Mapping, Linear Response & Synced Leash - Phase 3)
+ * @version v1.2 (CSS-Synced Jog Reset & Non-Playing Action Button Guard - Phase 9)
  * @changes
- *   - 過度な開始原点クランプ（baseSize * 0.45）を廃止し、最小外枠余白（16px）と右端ユーティリティ絶縁上限（width - 28px）のみで論理原点と視覚ベースを完全同期させ端タップ暴発を根絶
- *   - visualMaxRadius 外側での論理原点＆視覚ベース同期 Leash 追従を実装し、切り返し遅延ゼロと視覚一致を両立
- *   - 計算順序厳守の円形デッドゾーン（4px）→ 完全リニア正規化（m^1.0）→ 単位円から正方形への連続写像 → 軸別クロストーク・デッドゾーン（±0.14）→ コンパクト有効ストローク（min(26, visualMaxRadius * 0.70)）による斜め・4方向滑らか判定を実装
+ *   - resetJogVisual() の #jog-base インライン left/top 上書き（'50%'）を空文字クリア（''）へ変更し、style.js の CSS 基準位置（ホームバー回避・高さ調整）との完全同期を実現
+ *   - bindActionButtons() の touchstart/mousedown および pressJump()/pressPunch() へ canAcceptGameplayInput() ガードを追加し、余韻・演出中のボタン凹み表示およびタッチID／マウス状態残留を防止
  *
  * Tier 4 入力モジュール：iOS WebKit 最適化マルチタッチ入力・ジェスチャー遮断・安全キャンセル制御
  */
@@ -186,12 +185,12 @@ export function refreshInputRects() {
  * ========================================================================== */
 
 /**
- * ジョグの見た目（ベース位置・ノブ位置・4方向ドット）を中央ニュートラルへ戻す
+ * ジョグの見た目（ベース位置・ノブ位置・4方向ドット）を CSS 基準のニュートラル位置へ戻す
  */
 function resetJogVisual() {
   if (uiRefs.jogBase) {
-    uiRefs.jogBase.style.left = '50%';
-    uiRefs.jogBase.style.top = '50%';
+    uiRefs.jogBase.style.left = '';
+    uiRefs.jogBase.style.top = '';
   }
   if (uiRefs.jogKnob) {
     uiRefs.jogKnob.style.transform = 'translate(-50%, -50%)';
@@ -327,8 +326,8 @@ function cancelJog() {
  * ジャンプボタン押下開始
  */
 function pressJump() {
-  if (uiRefs.btnJump) uiRefs.btnJump.classList.add('pressed');
   if (!canAcceptGameplayInput()) return;
+  if (uiRefs.btnJump) uiRefs.btnJump.classList.add('pressed');
   inputState.jumpPressed = true;
   inputState.jumpHeld = true;
 }
@@ -358,8 +357,8 @@ function cancelJump() {
  * パンチボタン押下開始
  */
 function pressPunch() {
-  if (uiRefs.btnPunch) uiRefs.btnPunch.classList.add('pressed');
   if (!canAcceptGameplayInput()) return;
+  if (uiRefs.btnPunch) uiRefs.btnPunch.classList.add('pressed');
   inputState.punchPressed = true;
 }
 
@@ -551,6 +550,7 @@ function bindActionButtons() {
       lastTouchTimeMs = Date.now();
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
+      if (!canAcceptGameplayInput()) return;
       if (jumpTouchId !== null || !e.changedTouches || e.changedTouches.length === 0) return;
       jumpTouchId = e.changedTouches[0].identifier;
       pressJump();
@@ -575,6 +575,7 @@ function bindActionButtons() {
 
     btnJump.addEventListener('mousedown', (e) => {
       if (isGhostMouseEvent() || e.button !== 0) return;
+      if (!canAcceptGameplayInput()) return;
       e.preventDefault();
       e.stopPropagation();
       jumpMouseActive = true;
@@ -587,6 +588,7 @@ function bindActionButtons() {
       lastTouchTimeMs = Date.now();
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
+      if (!canAcceptGameplayInput()) return;
       if (punchTouchId !== null || !e.changedTouches || e.changedTouches.length === 0) return;
       punchTouchId = e.changedTouches[0].identifier;
       pressPunch();
@@ -611,6 +613,7 @@ function bindActionButtons() {
 
     btnPunch.addEventListener('mousedown', (e) => {
       if (isGhostMouseEvent() || e.button !== 0) return;
+      if (!canAcceptGameplayInput()) return;
       e.preventDefault();
       e.stopPropagation();
       punchMouseActive = true;

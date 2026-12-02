@@ -1,9 +1,10 @@
 /**
  * main.js
- * @version v1.2 (Instant Start Flow & Simple Score-Only Game Over Modal - Phase 7)
+ * @version v1.3 (WebGL Context Restore Rebuild, Pause-Safe Afterglow Timer & 2-Tap Reset Confirm - Phase 10)
  * @changes
- *   - タイトル待機画面を廃止し、loadRobotCharacters() 完了まで Layer 1 スピナーを維持したうえで、完了直後に startNewGame(true) → handleLayoutResize() → snapCameraToStage() → renderScene() → dismissLoaderSplash() の安全順序でいきなりスタートするよう変更
- *   - dom_ui.js からのインポートを showGameOverModal へ更新し、handleGameOverAfterglow() をステージ別説明文なしのシンプル得点リザルト表示へ簡素化
+ *   - initWorld() の onContextRestored コールバックを rebuildStageAfterContextRestore() 呼び出しへ変更し、WebGL コンテキスト復帰時のエンティティ二重生成・幽霊化・進行状態破壊を防止
+ *   - mainLoop() にて stage_clear / rivet_collapse / gameover の余韻遷移を visDt ベースの gameState.afterglowTimer 減算駆動へ移行し、デバッグパネル展開中およびバックグラウンド離脱中の完全一時停止を実現
+ *   - 下段中央リスタートボタン（#btn-quick-reset）に 2.5秒自動解除付きの 2タップ確認制御（setResetConfirmUI() 連動）を追加し、音量ボタン隣接による誤爆リセットを防止
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -34,6 +35,7 @@ import {
   initWorld,
   loadRobotCharacters,
   buildStageWorld,
+  rebuildStageAfterContextRestore,
   populateStageEntities,
   syncInitialCharacterTransforms,
   updateStageVisuals,
@@ -74,6 +76,7 @@ import {
   mountDOM,
   bindSafeTap,
   syncSoundButtonUI,
+  setResetConfirmUI,
   updateHUD,
   showGameOverModal,
   hideModal,
@@ -105,6 +108,11 @@ let lastFrameWallMs = 0;
 let idleVisualSec = 0;
 let isGameOverModalShown = false;
 let orientationTimerId = null;
+
+/** リスタート 2タップ確認ステート（2.5秒未入力で自動解除） */
+let isResetConfirmArmed = false;
+let resetConfirmTimerId = null;
+const RESET_CONFIRM_TIMEOUT_MS = 2500;
 
 /** デバッグパネル選択中ステート（ENABLE_DEBUG_TOOLS=true 時のみ使用） */
 let debugSelectedStage = 0;
@@ -154,6 +162,42 @@ function dismissLoaderSplash() {
  * ========================================================================== */
 
 /**
+ * リスタート 2タップ確認状態を即時解除
+ */
+function clearResetConfirm() {
+  if (resetConfirmTimerId !== null) {
+    window.clearTimeout(resetConfirmTimerId);
+    resetConfirmTimerId = null;
+  }
+  if (isResetConfirmArmed) {
+    isResetConfirmArmed = false;
+    setResetConfirmUI(false);
+  }
+}
+
+/**
+ * 下段中央リスタートボタンの 2タップ確認ハンドラ（1回目で点灯待機、2.5秒以内の2回目で実行）
+ */
+function handleQuickResetTap() {
+  if (!isResetConfirmArmed) {
+    isResetConfirmArmed = true;
+    setResetConfirmUI(true);
+    if (resetConfirmTimerId !== null) {
+      window.clearTimeout(resetConfirmTimerId);
+    }
+    resetConfirmTimerId = window.setTimeout(() => {
+      resetConfirmTimerId = null;
+      isResetConfirmArmed = false;
+      setResetConfirmUI(false);
+    }, RESET_CONFIRM_TIMEOUT_MS);
+    return;
+  }
+
+  clearResetConfirm();
+  startNewGame(true);
+}
+
+/**
  * 状態初期化済みの現在ステージに対して 3D 地形・エンティティ・キャラ・カメラを一括構築
  * @param {boolean} showBanner ステージ開始バナーを表示するか
  * @param {string} [customBannerSub=''] バナーのサブテキスト上書き
@@ -186,6 +230,7 @@ function buildActiveStageScene(showBanner, customBannerSub = '') {
  * @param {boolean} startPlaying true で即時プレイ開始、false でロード待機状態
  */
 function startNewGame(startPlaying = true) {
+  clearResetConfirm();
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
     closeDebugPanel();
   }
@@ -213,6 +258,7 @@ function startNewGame(startPlaying = true) {
  * @param {string} [customBannerSub='']
  */
 function advanceToStage(nextStageIndex, nextLoop, customBannerSub = '') {
+  clearResetConfirm();
   isGameOverModalShown = false;
   hideModal(true);
   prepareStageState(nextStageIndex, nextLoop, 'playing');
@@ -272,6 +318,7 @@ function jumpToDebugStage(stageIndex, loopNum) {
   const safeStage = clamp(Math.floor(safeFinite(stageIndex, 0)), 0, STAGE_META.length - 1);
   const safeLevel = clamp(Math.floor(safeFinite(loopNum, 1)), 1, 5);
 
+  clearResetConfirm();
   closeDebugPanel();
   isGameOverModalShown = false;
   hideModal(true);
@@ -305,6 +352,7 @@ function toggleDebugPanel() {
     return;
   }
 
+  clearResetConfirm();
   resetInputState();
   resetPhysicsAccumulator();
   debugSelectedStage = clamp(Math.floor(safeFinite(gameState.stageIndex, 0)), 0, STAGE_META.length - 1);
@@ -400,7 +448,7 @@ function mainLoop(nowMs) {
   const deltaMs = Math.max(0, safeNow - lastFrameWallMs);
   lastFrameWallMs = safeNow;
 
-  // デバッグパネル展開中は物理・制限時間・アニメーションを一時停止
+  // デバッグパネル展開中は物理・制限時間・余韻タイマー・アニメーションを一時停止
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
     return;
   }
@@ -444,6 +492,13 @@ function mainLoop(nowMs) {
     updateParticles(visDt);
     updateCharacterAnimations(visDt);
     updateCamera(visDt);
+
+    if (gameState.afterglowTimer > 0) {
+      gameState.afterglowTimer = Math.max(0, gameState.afterglowTimer - visDt);
+      if (gameState.afterglowTimer <= 0) {
+        handleStageClearAfterglow();
+      }
+    }
   } else if (gameState.phase === 'rivet_collapse') {
     idleVisualSec += visDt;
     updateBossCollapseAnim(visDt);
@@ -452,11 +507,25 @@ function mainLoop(nowMs) {
     updateParticles(visDt);
     updateCharacterAnimations(visDt);
     updateCamera(visDt);
+
+    if (gameState.afterglowTimer > 0) {
+      gameState.afterglowTimer = Math.max(0, gameState.afterglowTimer - visDt);
+      if (gameState.afterglowTimer <= 0) {
+        handleRivetCollapseAfterglow();
+      }
+    }
   } else if (gameState.phase === 'gameover') {
     updatePlayerGameOverAnim(visDt);
     updateParticles(visDt);
     updateCharacterAnimations(visDt);
     updateCamera(visDt);
+
+    if (!isGameOverModalShown && gameState.afterglowTimer > 0) {
+      gameState.afterglowTimer = Math.max(0, gameState.afterglowTimer - visDt);
+      if (gameState.afterglowTimer <= 0) {
+        handleGameOverAfterglow();
+      }
+    }
 
     // リザルト表示済みかつパーティクル消滅後に完全静止省電力へ移行
     if (isGameOverModalShown && entities.particles.length === 0) {
@@ -579,10 +648,10 @@ function bootApplication() {
       resetPhysicsAccumulator();
       handleLayoutResize();
       if (stageRuntime.stageDef) {
-        populateStageEntities(stageRuntime.stageDef, getLoopDifficulty(gameState.loop).fireballSpeedMul);
-        syncInitialCharacterTransforms(stageRuntime.stageDef);
+        rebuildStageAfterContextRestore(stageRuntime.stageDef);
       }
       snapCameraToStage();
+      updateShadowCameraFollow();
       startMainLoop();
     }
   });
@@ -610,9 +679,11 @@ function bootApplication() {
     { debounceMs: 220 }
   );
 
-  bindSafeTap(uiRefs.btnQuickReset, () => {
-    startNewGame(true);
-  });
+  bindSafeTap(
+    uiRefs.btnQuickReset,
+    handleQuickResetTap,
+    { debounceMs: 220 }
+  );
 
   bindSafeTap(uiRefs.btnStart, () => {
     startNewGame(true);

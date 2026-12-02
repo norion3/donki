@@ -1,10 +1,9 @@
 /**
  * entity.js
- * @version v1.2 (Anti-Farm Differential Scoring, Spawned Cap & Unified Power Ram - Phase 4)
+ * @version v1.3 (Fireball Flickering Flame Animation & Ember Particles - Phase 2)
  * @changes
- *   - タル・エネルギー缶・バウンドジャッキ・火の玉に scoredPoints 差額加算＆ countedForCap 1体1カウント上限（STAGE_SPAWNED_SCORE_CAP = 15）を適用する共通ヘルパー awardSpawnedEntityScore() を追加し、二重取り・嘘表示・居座り稼ぎを完全封鎖
- *   - ハイパー体当たり点を通常撃破基準へ統一（木タル・缶：100×2=200、巡回敵：200×2=400、トゲ敵：300×2=600、鉄タル・ジャッキ・火の玉：400×2=800）
- *   - updateStageTimers() でタイム 0 到達時に stageRuntime.timedOutInStage = true をセットし、残HP継続時の緊急再充填値を BONUS_TIMER_REFILL (500) へ変更
+ *   - updateFireballs() の単純回転（fireball-outer）を廃止し、秒ベースの複数周波数合成による非周期メラメラ伸縮（fireball-flame-main：体積保存横スケール付）、進行方向への後ろなびき、3枚サブ炎舌（fireball-tongue-0〜2）の位相ずらし交互揺らぎへ更新
+ *   - 各火の玉ボットから 0.28 秒間隔で既存パーティクルプール（spawnParticles）経由の軽量火の粉を1粒放出する演出を追加
  *
  * Tier 3 業務モジュール：全4ステージのギミック・ボス・敵・アイテム・制限時間の統合更新
  */
@@ -1197,13 +1196,75 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
     fb.z = expLerp(safeFinite(fb.z, 0), targetFbZ, 22, dt);
 
     if (fb.mesh) {
+      const phaseSeed = i * 1.73;
       const bob = Math.abs(Math.sin(simTimeSec * 9.5 + i * 1.3)) * 0.12;
       fb.mesh.position.set(fb.x, fb.y + bob, fb.z);
       fb.mesh.rotation.y = fb.dir > 0 ? 0.35 : -0.35;
-      const outer = fb.mesh.getObjectByName('fireball-outer');
-      if (outer) {
-        outer.rotation.y = simTimeSec * 4.8 + i;
-        outer.rotation.x = simTimeSec * 3.1;
+
+      // 炎サブパーツ参照を初回のみキャッシュ（毎フレームのツリー探索ゼロ）
+      if (!fb._flameRefs) {
+        fb._flameRefs = {
+          main: fb.mesh.getObjectByName('fireball-flame-main'),
+          t0: fb.mesh.getObjectByName('fireball-tongue-0'),
+          t1: fb.mesh.getObjectByName('fireball-tongue-1'),
+          t2: fb.mesh.getObjectByName('fireball-tongue-2')
+        };
+      }
+
+      // メイン炎の穂先：複数周波数合成による非周期メラメラ伸縮（体積保存）＋進行方向への後ろなびき
+      const mainFlame = fb._flameRefs.main;
+      if (mainFlame) {
+        const flicker =
+          Math.sin(simTimeSec * 15.2 + phaseSeed) * 0.14 +
+          Math.sin(simTimeSec * 23.7 + phaseSeed * 1.9) * 0.09;
+        const sy = clamp(1.05 + flicker, 0.82, 1.28);
+        const sxz = 1 / Math.sqrt(sy);
+        mainFlame.scale.set(sxz, sy, sxz);
+
+        const trailTiltZ = fb.onLadder ? 0 : (fb.dir > 0 ? 0.18 : -0.18);
+        const swayZ = Math.sin(simTimeSec * 13.4 + phaseSeed * 0.8) * 0.10;
+        const swayX = Math.cos(simTimeSec * 11.1 + phaseSeed) * 0.07;
+        mainFlame.rotation.set(swayX, 0, trailTiltZ + swayZ);
+      }
+
+      // 3枚のサブ炎舌：位相をずらしてチロチロ交互伸縮＆スイング
+      const t0 = fb._flameRefs.t0;
+      if (t0) {
+        const sy0 = clamp(0.98 + Math.sin(simTimeSec * 18.6 + phaseSeed) * 0.22 + Math.cos(simTimeSec * 27.3 + phaseSeed) * 0.08, 0.72, 1.32);
+        t0.scale.set(1 / Math.sqrt(sy0), sy0, 1 / Math.sqrt(sy0));
+        t0.rotation.z = 0.32 + Math.sin(simTimeSec * 16.2 + phaseSeed) * 0.16;
+      }
+
+      const t1 = fb._flameRefs.t1;
+      if (t1) {
+        const sy1 = clamp(0.98 + Math.sin(simTimeSec * 19.4 + phaseSeed + 2.1) * 0.22 + Math.cos(simTimeSec * 25.9 + phaseSeed) * 0.08, 0.72, 1.32);
+        t1.scale.set(1 / Math.sqrt(sy1), sy1, 1 / Math.sqrt(sy1));
+        t1.rotation.z = -0.32 + Math.sin(simTimeSec * 17.0 + phaseSeed + 2.1) * 0.16;
+      }
+
+      const t2 = fb._flameRefs.t2;
+      if (t2) {
+        const sy2 = clamp(0.96 + Math.sin(simTimeSec * 17.1 + phaseSeed + 4.2) * 0.24, 0.72, 1.30);
+        t2.scale.set(1 / Math.sqrt(sy2), sy2, 1 / Math.sqrt(sy2));
+        t2.rotation.x = -0.28 + Math.sin(simTimeSec * 14.8 + phaseSeed + 4.2) * 0.14;
+      }
+
+      // 0.28秒間隔で既存ゼロアロケーションプールから軽量火の粉を1粒放出
+      if (fb.emberTimer === undefined) {
+        fb.emberTimer = (i % 4) * 0.07;
+      }
+      fb.emberTimer -= dt;
+      if (fb.emberTimer <= 0) {
+        fb.emberTimer = 0.28;
+        const emberColor = Math.random() < 0.5 ? 0xf97316 : 0xfde047;
+        spawnParticles(
+          fb.x + (Math.random() - 0.5) * 0.26,
+          fb.y + 0.62,
+          fb.z + 0.04,
+          emberColor,
+          1,
+          2.2
+        );
       }
     }
 

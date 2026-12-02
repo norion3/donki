@@ -1,8 +1,12 @@
 /**
  * world.js
- * @version v1.2 (Front-Mounted Ladder Depth Alignment - Phase 1)
+ * @version v1.3 (Context Restore Rebuild, 50m Retractable Ladder Match, 100m Rivet Delay Plug, Static InstancedMesh & Shadow Texel Snap - Phase 5)
  * @changes
- *   - buildLadderGeometry() のハシゴ配置奥行きを Z = -0.34 から鉄骨トラス前面より手前の Z = +1.02 へ変更し、全4ステージ（固定・50m伸縮はしご共通）での床めり込み・途切れを解消
+ *   - WebGL コンテキストロスト復帰用 rebuildStageAfterContextRestore() を実装し、論理配列を保持したまま生存中エンティティのメッシュ再生成・100m 抜済み杭プラグ非表示化・75m 乗車中エレベーター再紐付け・25m 手持ちタルリセットを行うことで幽霊エンティティ＆二重生成バグを解消
+ *   - 50m 電動伸縮はしごの 2 段構造を lowerH = h * 0.52 / upperH = h * 0.54（maxSlideY = h - upperH）へ調整し、stages.js の物理下限 0.54 と視覚・物理を完全一致
+ *   - 100m 杭抜き時の 0.35秒 遅延崩落に対応するプラグ点滅・ガタつき演出（updateStageVisuals 内）および開放用 openRivetHoleVisual() を追加
+ *   - 静的フロアの斜めトラス飾り・階段ステップ・固定はしご横木を InstancedMesh 化（100m 崩落対象フロアおよび 50m 伸縮はしご可動部は除外、frustumCulled = false 設定）しドローコール負荷を削減
+ *   - updateShadowCameraFollow() にシャドウマップ解像度基準のテクセルスナップ丸めを追加し、移動中の影輪郭の微細震えを防止
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -12,6 +16,7 @@ import {
   CAMERA_FOV,
   MAX_DPR,
   STAGE_WIDTH_HALF,
+  getLoopDifficulty,
   safeFinite,
   clamp,
   lerp
@@ -102,6 +107,13 @@ export const world3D = {
 let isWorldInitialized = false;
 let contextLostCallback = null;
 let contextRestoredCallback = null;
+
+/** InstancedMesh 行列生成用の事前確保ダミーオブジェクト（ゼロアロケーション） */
+const _instDummy = new THREE.Object3D();
+
+/** シャドウマップ（1024x1024・範囲 20x22）の1テクセル刻み幅（影泳ぎ防止） */
+const SHADOW_TEXEL_X = 20 / 1024;
+const SHADOW_TEXEL_Y = 22 / 1024;
 
 /* ============================================================================
  * 2. O(1) パーティクルメッシュプール（GCスパイク根絶・第5章 5.1 準拠）
@@ -363,10 +375,11 @@ export function initWorld(containerEl, callbacks = {}) {
     gameState.isContextLost = false;
     console.info('[World] WebGL context restored. Rebuilding environment.');
     buildSceneEnvironment();
-    if (stageRuntime.stageDef) {
-      buildStageWorld(stageRuntime.stageDef);
+    if (contextRestoredCallback) {
+      contextRestoredCallback();
+    } else if (stageRuntime.stageDef) {
+      rebuildStageAfterContextRestore();
     }
-    if (contextRestoredCallback) contextRestoredCallback();
   }, false);
 
   return world3D;
@@ -374,12 +387,15 @@ export function initWorld(containerEl, callbacks = {}) {
 
 /**
  * DirectionalLight のシャドウカメラをプレイヤー周辺へ毎フレーム追従させる（第5章 5.3）
+ * テクセル幅単位へスナップ丸めすることで移動時のシャドウ輪郭震えを防止
  */
 export function updateShadowCameraFollow() {
   const light = world3D.dirLight;
   if (!light) return;
-  const px = clamp(safeFinite(player.x, 0), -4.0, 4.0);
-  const py = clamp(safeFinite(player.y, 4.0), 1.0, 14.5);
+  const rawPx = clamp(safeFinite(player.x, 0), -4.0, 4.0);
+  const rawPy = clamp(safeFinite(player.y, 4.0), 1.0, 14.5);
+  const px = Math.round(rawPx / SHADOW_TEXEL_X) * SHADOW_TEXEL_X;
+  const py = Math.round(rawPy / SHADOW_TEXEL_Y) * SHADOW_TEXEL_Y;
   light.position.set(px + 9.0, py + 14.0, 16.0);
   light.target.position.set(px, py, 0);
   light.target.updateMatrixWorld();
@@ -578,9 +594,10 @@ export function syncInitialCharacterTransforms(stageDef) {
  * @param {number} colorHex
  * @param {boolean} isGoalFloor
  * @param {boolean} isConveyor
+ * @param {Array<number>|null} [staticStrutCollector=null] 静的トラス用 InstancedMesh 収集バッファ（null 時は子メッシュ生成）
  * @returns {THREE.Group}
  */
-function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConveyor) {
+function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConveyor, staticStrutCollector = null) {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len = Math.max(0.05, Math.hypot(dx, dy));
@@ -615,16 +632,28 @@ function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConve
   topStrip.position.y = 0.155;
   beamGroup.add(topStrip);
 
-  // 前面の斜めトラス飾り
+  // 前面の斜めトラス飾り（静的フロアは InstancedMesh 収集、動的崩落／プラグ区間は個別子メッシュ）
   const segCount = Math.max(2, Math.floor(len / 1.05));
-  const strutGeo = getSharedBoxGeo(0.095, 0.30, 0.095);
-  const strutMat = getSharedStandardMat('beam_strut_dark', { color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
-  for (let s = 0; s < segCount; s++) {
-    const sx = -len * 0.5 + (s + 0.5) * (len / segCount);
-    const strut = new THREE.Mesh(strutGeo, strutMat);
-    strut.position.set(sx, 0, 0.90);
-    strut.rotation.z = s % 2 === 0 ? 0.55 : -0.55;
-    beamGroup.add(strut);
+  if (staticStrutCollector) {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    for (let s = 0; s < segCount; s++) {
+      const sx = -len * 0.5 + (s + 0.5) * (len / segCount);
+      const wx = cx + sx * cosA;
+      const wy = (cy - 0.17) + sx * sinA;
+      const rz = angle + (s % 2 === 0 ? 0.55 : -0.55);
+      staticStrutCollector.push(wx, wy, 0.90, rz);
+    }
+  } else {
+    const strutGeo = getSharedBoxGeo(0.095, 0.30, 0.095);
+    const strutMat = getSharedStandardMat('beam_strut_dark', { color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
+    for (let s = 0; s < segCount; s++) {
+      const sx = -len * 0.5 + (s + 0.5) * (len / segCount);
+      const strut = new THREE.Mesh(strutGeo, strutMat);
+      strut.position.set(sx, 0, 0.90);
+      strut.rotation.z = s % 2 === 0 ? 0.55 : -0.55;
+      beamGroup.add(strut);
+    }
   }
 
   parent.add(beamGroup);
@@ -633,6 +662,7 @@ function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConve
 
 /**
  * 100m ステージ用のフロア分割構築（抜いた杭の場所が本物の穴になり、中央が崩落可能）
+ * ※崩落・杭プラグ消失時のトラス空中残留を防ぐため InstancedMesh 対象外とする
  * @param {object} fl
  * @param {Array<object>} stageRivets
  */
@@ -683,7 +713,7 @@ function buildRivetCapableFloor(fl, stageRivets) {
     }
 
     if (matchedRivet) {
-      // 杭が刺さっている間だけ床を埋めるプラグメッシュ（抜くと非表示になり本物の穴が開く）
+      // 杭が刺さっている間および遅延崩落中に床を埋めるプラグメッシュ
       const plugGroup = buildBeamSegment(
         world3D.stageGroup,
         segMin,
@@ -692,8 +722,10 @@ function buildRivetCapableFloor(fl, stageRivets) {
         y1,
         0xfde047,
         false,
-        false
+        false,
+        null
       );
+      plugGroup.userData.baseY = plugGroup.position.y;
       world3D.rivetPlugMap.set(matchedRivet.id, plugGroup);
       continue;
     }
@@ -708,7 +740,8 @@ function buildRivetCapableFloor(fl, stageRivets) {
       y1,
       fl.color,
       false,
-      false
+      false,
+      null
     );
     if (isCenter) {
       world3D.collapsibleSegments.push({
@@ -757,8 +790,9 @@ function buildConveyorVisualStrip(fl) {
  * 固定はしご・50m 電動伸縮はしごの 3D ジオメトリを構築
  * @param {object} lad
  * @param {number} ladIndex
+ * @param {Array<number>|null} [fixedRungCollector=null] 固定はしご横木用 InstancedMesh 収集バッファ
  */
-function buildLadderGeometry(lad, ladIndex) {
+function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
   const h = Math.max(0.5, lad.yTop - lad.yBottom);
   const isRetract = Boolean(lad.retractable);
 
@@ -794,23 +828,30 @@ function buildLadderGeometry(lad, ladIndex) {
       ladRoot.add(rail);
     });
 
-    const rungGeo = getSharedGeometry('ladder_rung_cyl', () => {
-      const g = new THREE.CylinderGeometry(0.036, 0.036, 0.56, 8);
-      g.rotateZ(Math.PI / 2);
-      return g;
-    });
     const rungCount = Math.max(4, Math.floor(h / 0.38));
-    for (let r = 0; r < rungCount; r++) {
-      const ry = 0.20 + (r / rungCount) * (h - 0.26);
-      const rung = new THREE.Mesh(rungGeo, rungMat);
-      rung.position.set(0, ry, 0);
-      ladRoot.add(rung);
+    if (fixedRungCollector) {
+      for (let r = 0; r < rungCount; r++) {
+        const ry = 0.20 + (r / rungCount) * (h - 0.26);
+        fixedRungCollector.push(lad.x, lad.yBottom + ry, 1.02);
+      }
+    } else {
+      const rungGeo = getSharedGeometry('ladder_rung_cyl', () => {
+        const g = new THREE.CylinderGeometry(0.036, 0.036, 0.56, 8);
+        g.rotateZ(Math.PI / 2);
+        return g;
+      });
+      for (let r = 0; r < rungCount; r++) {
+        const ry = 0.20 + (r / rungCount) * (h - 0.26);
+        const rung = new THREE.Mesh(rungGeo, rungMat);
+        rung.position.set(0, ry, 0);
+        ladRoot.add(rung);
+      }
     }
     world3D.stageGroup.add(ladRoot);
   } else {
-    // 50m 電動伸縮はしご：下部35%は固定、上部65%が上下スライド
-    const lowerH = h * 0.38;
-    const upperH = h * 0.68;
+    // 50m 電動伸縮はしご：2段構造（下部固定 52%・上部可動 54%・重なり 6%）で物理下限 0.54 と完全一致
+    const lowerH = h * 0.52;
+    const upperH = h * 0.54;
 
     const lowerRailGeo = getSharedCylinderGeo(0.054, 0.054, lowerH, 8);
     [-0.29, 0.29].forEach((rx) => {
@@ -855,7 +896,7 @@ function buildLadderGeometry(lad, ladIndex) {
       ladder: lad,
       slideGroup,
       minSlideY: 0,
-      maxSlideY: h - upperH + 0.06,
+      maxSlideY: h - upperH,
       ratio: 1.0
     });
   }
@@ -980,6 +1021,11 @@ export function buildStageWorld(stageDef) {
     world3D.scene.fog.color.setHex(bgColor);
   }
 
+  // 静的 InstancedMesh 用収集バッファ
+  const staticStrutTransforms = [];
+  const stepBuckets = new Map();
+  const fixedRungPositions = [];
+
   // 1) ベース土台（75m は奈落を見せるため左右端下のみ配置）
   const baseMat = getSharedStandardMat('stage_base_mat', {
     color: 0x1e293b,
@@ -1032,30 +1078,35 @@ export function buildStageWorld(stageDef) {
       buildRivetCapableFloor(fl, stageDef.rivets || []);
     } else if (typeof fl.flatUntilX === 'number') {
       // 25m 6F など：左端フラット部＋右側スロープ部の2セグメントで物理と完全一致させる
-      buildBeamSegment(world3D.stageGroup, fl.xMin, fl.flatUntilX, fl.yLeft, fl.yLeft, fl.color, isGoal, isConveyor);
-      buildBeamSegment(world3D.stageGroup, fl.flatUntilX, fl.xMax, fl.yLeft, fl.yRight, fl.color, isGoal, isConveyor);
+      buildBeamSegment(world3D.stageGroup, fl.xMin, fl.flatUntilX, fl.yLeft, fl.yLeft, fl.color, isGoal, isConveyor, staticStrutTransforms);
+      buildBeamSegment(world3D.stageGroup, fl.flatUntilX, fl.xMax, fl.yLeft, fl.yRight, fl.color, isGoal, isConveyor, staticStrutTransforms);
     } else {
-      buildBeamSegment(world3D.stageGroup, fl.xMin, fl.xMax, fl.yLeft, fl.yRight, fl.color, isGoal, isConveyor);
+      buildBeamSegment(world3D.stageGroup, fl.xMin, fl.xMax, fl.yLeft, fl.yRight, fl.color, isGoal, isConveyor, staticStrutTransforms);
     }
 
-    // 階段ステップ表現（hasSteps フロア）
+    // 階段ステップ表現（hasSteps フロア：InstancedMesh 収集）
     if (fl.hasSteps) {
       const stepCount = 12;
       const dx = fl.xMax - fl.xMin;
       const stepW = dx / stepCount;
-      const stepGeo = getSharedBoxGeo(stepW * 0.90, 0.08, 1.56);
-      const stepMat = getSharedStandardMat(`step_${fl.color}`, {
-        color: fl.color === 0x14b8a6 ? 0x5eead4 : 0xfb7185,
-        roughness: 0.48,
-        metalness: 0.22
-      });
+      const bucketKey = `${Math.round(stepW * 1000)}_${fl.color}`;
+      let bucket = stepBuckets.get(bucketKey);
+      if (!bucket) {
+        bucket = {
+          geo: getSharedBoxGeo(stepW * 0.90, 0.08, 1.56),
+          mat: getSharedStandardMat(`step_${fl.color}`, {
+            color: fl.color === 0x14b8a6 ? 0x5eead4 : 0xfb7185,
+            roughness: 0.48,
+            metalness: 0.22
+          }),
+          positions: []
+        };
+        stepBuckets.set(bucketKey, bucket);
+      }
       for (let s = 0; s < stepCount; s++) {
         const sx = fl.xMin + (s + 0.5) * stepW;
         const sy = getFloorY(fl, sx);
-        const step = new THREE.Mesh(stepGeo, stepMat);
-        step.position.set(sx, sy - 0.025, 0);
-        step.receiveShadow = true;
-        world3D.stageGroup.add(step);
+        bucket.positions.push(sx, sy - 0.025, 0);
       }
     }
 
@@ -1065,9 +1116,70 @@ export function buildStageWorld(stageDef) {
     }
   }
 
+  // 3b) 静的トラス InstancedMesh 一括生成（frustumCulled = false）
+  if (staticStrutTransforms.length > 0) {
+    const strutCount = staticStrutTransforms.length / 4;
+    const strutGeo = getSharedBoxGeo(0.095, 0.30, 0.095);
+    const strutMat = getSharedStandardMat('beam_strut_dark', { color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
+    const strutInst = new THREE.InstancedMesh(strutGeo, strutMat, strutCount);
+    strutInst.frustumCulled = false;
+    _instDummy.scale.set(1, 1, 1);
+    for (let idx = 0; idx < strutCount; idx++) {
+      const base = idx * 4;
+      _instDummy.position.set(staticStrutTransforms[base], staticStrutTransforms[base + 1], staticStrutTransforms[base + 2]);
+      _instDummy.rotation.set(0, 0, staticStrutTransforms[base + 3]);
+      _instDummy.updateMatrix();
+      strutInst.setMatrixAt(idx, _instDummy.matrix);
+    }
+    strutInst.instanceMatrix.needsUpdate = true;
+    world3D.stageGroup.add(strutInst);
+  }
+
+  // 3c) 階段ステップ InstancedMesh 一括生成（frustumCulled = false）
+  stepBuckets.forEach((bucket) => {
+    const count = bucket.positions.length / 3;
+    if (count <= 0) return;
+    const stepInst = new THREE.InstancedMesh(bucket.geo, bucket.mat, count);
+    stepInst.receiveShadow = true;
+    stepInst.frustumCulled = false;
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    for (let idx = 0; idx < count; idx++) {
+      const base = idx * 3;
+      _instDummy.position.set(bucket.positions[base], bucket.positions[base + 1], bucket.positions[base + 2]);
+      _instDummy.updateMatrix();
+      stepInst.setMatrixAt(idx, _instDummy.matrix);
+    }
+    stepInst.instanceMatrix.needsUpdate = true;
+    world3D.stageGroup.add(stepInst);
+  });
+
   // 4) はしご構築（固定＆電動伸縮）
   for (let i = 0; i < stageDef.ladders.length; i++) {
-    buildLadderGeometry(stageDef.ladders[i], i);
+    buildLadderGeometry(stageDef.ladders[i], i, fixedRungPositions);
+  }
+
+  // 4b) 固定はしご横木 InstancedMesh 一括生成（frustumCulled = false）
+  if (fixedRungPositions.length > 0) {
+    const rungCount = fixedRungPositions.length / 3;
+    const rungGeo = getSharedGeometry('ladder_rung_cyl', () => {
+      const g = new THREE.CylinderGeometry(0.036, 0.036, 0.56, 8);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    });
+    const rungMat = getSharedStandardMat('ladder_rung', { color: 0xe0f2fe, metalness: 0.4, roughness: 0.35 });
+    const rungInst = new THREE.InstancedMesh(rungGeo, rungMat, rungCount);
+    rungInst.frustumCulled = false;
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    for (let idx = 0; idx < rungCount; idx++) {
+      const base = idx * 3;
+      _instDummy.position.set(fixedRungPositions[base], fixedRungPositions[base + 1], fixedRungPositions[base + 2]);
+      _instDummy.updateMatrix();
+      rungInst.setMatrixAt(idx, _instDummy.matrix);
+    }
+    rungInst.instanceMatrix.needsUpdate = true;
+    world3D.stageGroup.add(rungInst);
   }
 
   // 5) 25m タルの山（ボス横の装飾ピラミッド）
@@ -1121,6 +1233,197 @@ export function buildStageWorld(stageDef) {
     b.position.set(bx, by, bz);
     world3D.stageGroup.add(b);
   }
+}
+
+/**
+ * WebGL コンテキストロスト復帰専用：進行中の論理配列（entities）を一切消去せず、
+ * 地形および生存中全エンティティの 3D メッシュ・100m 抜済み杭プラグ・75m 乗車中リフト・25m 手持ちタルを安全に再構築する
+ */
+export function rebuildStageAfterContextRestore() {
+  const stageDef = stageRuntime.stageDef;
+  if (!stageDef || !world3D.stageGroup || !world3D.entityGroup) return;
+
+  // 1) 75m 乗車中エレベーターの識別子を退避
+  const prevElevShaftId = player.onElevator ? player.onElevator.shaftId : null;
+  const prevElevPlatIdx = player.onElevator ? player.onElevator.platformIndex : -1;
+
+  // 2) 25m ボス手持ちタル参照を安全リセット
+  bossCtrl.heldMesh = null;
+  if (bossCtrl.mode === 'barrel_thrower' && bossCtrl.phase !== 'idle') {
+    bossCtrl.phase = 'idle';
+    bossCtrl.timer = 0;
+    bossCtrl.released = false;
+  }
+
+  // 3) ステージ地形を再構築
+  buildStageWorld(stageDef);
+
+  // 4) 50m 伸縮はしご・75m エレベーターを現在の仮想時計 simTimeSec へ同期し乗車中リフトを再紐付け
+  const t = safeFinite(gameState.simTimeSec, 0);
+  for (let i = 0; i < stageRuntime.retractableLadders.length; i++) {
+    const rl = stageRuntime.retractableLadders[i];
+    const ratio = getLadderExtensionRatio(rl.ladder, t);
+    rl.ratio = ratio;
+    if (rl.slideGroup) {
+      rl.slideGroup.position.y = lerp(rl.minSlideY, rl.maxSlideY, ratio);
+    }
+  }
+
+  if (stageRuntime.elevatorPlatforms.length > 0) {
+    const diff = getLoopDifficulty(gameState.loop);
+    const elevSpeedMul = 0.92 + diff.conveyorSpeedMul * 0.08;
+    updateElevatorPlatforms(t, elevSpeedMul);
+    for (let i = 0; i < stageRuntime.elevatorPlatforms.length; i++) {
+      stageRuntime.elevatorPlatforms[i].prevY = stageRuntime.elevatorPlatforms[i].y;
+    }
+  }
+
+  if (prevElevShaftId !== null && prevElevPlatIdx >= 0) {
+    let matchedPlat = null;
+    for (let i = 0; i < stageRuntime.elevatorPlatforms.length; i++) {
+      const p = stageRuntime.elevatorPlatforms[i];
+      if (p.shaftId === prevElevShaftId && p.platformIndex === prevElevPlatIdx) {
+        matchedPlat = p;
+        break;
+      }
+    }
+    player.onElevator = matchedPlat;
+  } else {
+    player.onElevator = null;
+  }
+
+  // 5) 生存中エンティティの 3D メッシュのみ再生成して再登録（論理配列は一切変更しない）
+  for (let i = 0; i < entities.barrels.length; i++) {
+    const b = entities.barrels[i];
+    if (!b || !b.alive) {
+      if (b) b.mesh = null;
+      continue;
+    }
+    const mesh = createBarrelMesh(b.isIron);
+    mesh.position.set(b.x, b.y, safeFinite(b.z, 0));
+    world3D.entityGroup.add(mesh);
+    b.mesh = mesh;
+  }
+
+  for (let i = 0; i < entities.enemies.length; i++) {
+    const en = entities.enemies[i];
+    if (!en || !en.alive) {
+      if (en) en.mesh = null;
+      continue;
+    }
+    const mesh = createEnemyMesh(en.type);
+    mesh.position.set(en.x, en.y, 0);
+    mesh.rotation.y = en.dir > 0 ? 0.4 : -0.4;
+    world3D.entityGroup.add(mesh);
+    en.mesh = mesh;
+  }
+
+  for (let i = 0; i < entities.fireballs.length; i++) {
+    const fb = entities.fireballs[i];
+    if (!fb || !fb.alive) {
+      if (fb) {
+        fb.mesh = null;
+        fb._flameRefs = null;
+      }
+      continue;
+    }
+    const mesh = createFireballMesh();
+    mesh.position.set(fb.x, fb.y, safeFinite(fb.z, 0));
+    mesh.rotation.y = fb.dir > 0 ? 0.35 : -0.35;
+    world3D.entityGroup.add(mesh);
+    fb.mesh = mesh;
+    fb._flameRefs = null;
+  }
+
+  for (let i = 0; i < entities.cans.length; i++) {
+    const can = entities.cans[i];
+    if (!can || !can.alive) {
+      if (can) can.mesh = null;
+      continue;
+    }
+    const mesh = createEnergyCanMesh();
+    mesh.position.set(can.x, can.y, 0);
+    world3D.entityGroup.add(mesh);
+    can.mesh = mesh;
+  }
+
+  for (let i = 0; i < entities.jacks.length; i++) {
+    const jk = entities.jacks[i];
+    if (!jk || !jk.alive) {
+      if (jk) jk.mesh = null;
+      continue;
+    }
+    const mesh = createJackMesh();
+    mesh.position.set(jk.x, jk.y, 0);
+    world3D.entityGroup.add(mesh);
+    jk.mesh = mesh;
+  }
+
+  for (let i = 0; i < entities.crates.length; i++) {
+    const cr = entities.crates[i];
+    if (!cr || !cr.alive) {
+      if (cr) cr.mesh = null;
+      continue;
+    }
+    const mesh = createCrateMesh(cr.hasBattery);
+    mesh.position.set(cr.x, cr.y, 0);
+    world3D.entityGroup.add(mesh);
+    cr.mesh = mesh;
+  }
+
+  for (let i = 0; i < entities.pickups.length; i++) {
+    const pk = entities.pickups[i];
+    if (!pk || pk.collected) {
+      if (pk) pk.mesh = null;
+      continue;
+    }
+    const mesh = createPickupMesh(pk.kind);
+    mesh.position.set(pk.x, pk.y, 0);
+    world3D.entityGroup.add(mesh);
+    pk.mesh = mesh;
+  }
+
+  // 6) 100m 杭＆抜済みプラグ・中央崩落状態を完全同期
+  for (let i = 0; i < entities.rivets.length; i++) {
+    const r = entities.rivets[i];
+    if (!r) continue;
+    const plugGroup = world3D.rivetPlugMap.get(r.id);
+    if (!r.pulled) {
+      const mesh = createRivetMesh();
+      mesh.position.set(r.x, r.y, 0);
+      world3D.entityGroup.add(mesh);
+      r.mesh = mesh;
+      if (plugGroup) plugGroup.visible = true;
+    } else {
+      r.mesh = null;
+      if (plugGroup) {
+        plugGroup.visible = r.holeOpen === false;
+      }
+    }
+  }
+
+  if (stageRuntime.isCollapsed) {
+    for (let i = 0; i < world3D.collapsibleSegments.length; i++) {
+      const seg = world3D.collapsibleSegments[i];
+      if (seg && seg.group) {
+        seg.group.visible = false;
+        seg.falling = false;
+      }
+    }
+  }
+
+  // 7) プレイヤー・ボス・ヒロインの現在位置を同期
+  if (world3D.playerGroup) {
+    world3D.playerGroup.position.set(player.x, player.y, safeFinite(player.z, 0));
+  }
+  if (world3D.bossGroup) {
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, safeFinite(bossCtrl.z, 0));
+    world3D.bossGroup.rotation.y = safeFinite(bossCtrl.rotY, 0);
+  }
+  if (world3D.friendGroup && stageDef.heroine) {
+    world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, 0);
+  }
+  updateShadowCameraFollow();
 }
 
 /* ============================================================================
@@ -1290,6 +1593,8 @@ export function spawnRivetEntity(rDef) {
     y: rDef.y,
     holeHalfWidth: rDef.holeHalfWidth,
     pulled: false,
+    holeOpen: true,
+    holeDelay: 0,
     mesh
   };
   entities.rivets.push(item);
@@ -1297,7 +1602,7 @@ export function spawnRivetEntity(rDef) {
 }
 
 /**
- * 100m 杭抜き時にボルトを除去し、床のプラグを消して本物の貫通穴を開ける
+ * 100m 杭抜き時にボルトを除去する（holeOpen === false の遅延崩落中はプラグを残して点滅させる）
  * @param {object} rivet
  */
 export function applyRivetPulledVisual(rivet) {
@@ -1307,8 +1612,23 @@ export function applyRivetPulledVisual(rivet) {
     rivet.mesh = null;
   }
   const plugGroup = world3D.rivetPlugMap.get(rivet.id);
+  if (plugGroup && rivet.holeOpen !== false) {
+    plugGroup.visible = false;
+  }
+}
+
+/**
+ * 100m 杭抜き遅延崩落完了時に床プラグを非表示化し本物の貫通穴を開放する
+ * @param {object} rivet
+ */
+export function openRivetHoleVisual(rivet) {
+  if (!rivet) return;
+  const plugGroup = world3D.rivetPlugMap.get(rivet.id);
   if (plugGroup) {
     plugGroup.visible = false;
+    if (typeof plugGroup.userData.baseY === 'number') {
+      plugGroup.position.y = plugGroup.userData.baseY;
+    }
   }
 }
 
@@ -1405,7 +1725,7 @@ export function populateStageEntities(stageDef, fireballSpeedMul = 1.0) {
  * ========================================================================== */
 
 /**
- * ゴールリング・オイル炉の炎・50m コンベア帯＆伸縮はしご・100m 中央崩落のビジュアルを更新
+ * ゴールリング・オイル炉の炎・50m コンベア帯＆伸縮はしご・100m 遅延崩落プラグ＆中央崩落のビジュアルを更新
  * @param {number} dt 秒
  * @param {number} simTimeSec 仮想時計（秒）
  */
@@ -1462,6 +1782,21 @@ export function updateStageVisuals(dt, simTimeSec) {
     rl.ratio = ratio;
     if (rl.slideGroup) {
       rl.slideGroup.position.y = lerp(rl.minSlideY, rl.maxSlideY, ratio);
+    }
+  }
+
+  // 100m 遅延崩落中の杭プラグ点滅・ガタつき演出
+  for (let i = 0; i < entities.rivets.length; i++) {
+    const r = entities.rivets[i];
+    if (!r || !r.pulled) continue;
+    const plugGroup = world3D.rivetPlugMap.get(r.id);
+    if (!plugGroup) continue;
+    if (r.holeOpen === false) {
+      plugGroup.visible = Math.floor(t * 28) % 2 === 0;
+      const baseY = typeof plugGroup.userData.baseY === 'number' ? plugGroup.userData.baseY : plugGroup.position.y;
+      plugGroup.position.y = baseY + Math.sin(t * 65.0 + r.id) * 0.035;
+    } else if (plugGroup.visible) {
+      plugGroup.visible = false;
     }
   }
 

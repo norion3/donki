@@ -1,10 +1,9 @@
 /**
  * dom_ui.js
- * @version v1.3 (Simple Score-Only Game Over Modal & Hidden Initial State - Phase 6)
+ * @version v1.4 (Power-Up Warning Frame Sync & 2-Tap Reset Confirm UI - Phase 8)
  * @changes
- *   - タイトル画面・遊び方3カラムガイド・説明文・HIGH SCORE・ローディング文言を廃止し、GAME OVER バッジ＋SCORE 数値＋もう一度プレイ ボタンのみのシンプル得点リザルト専用 UI へ刷新
- *   - いきなりスタート対応のため、mountDOM() 時の初期モーダル状態を isModalOpen = false・#overlay-modal に class="is-hidden" および style="display:none;" を設定して初期非表示化
- *   - 不要となったタイトルガイド用 SVG・showModal()・finishLoadingUI() を削除し、ゲームオーバー専用表示 API showGameOverModal() を実装
+ *   - constants.js から POWER_UP_WARN_SEC をインポートし、updateHUD() にてハイパー電池残り時間 <= POWER_UP_WARN_SEC の警告状態（#power-frame.is-warning）を前回値キャッシュ比較で差分同期するよう追加
+ *   - 下段中央リスタートボタン（#btn-quick-reset）の2タップ確認待機状態（.is-confirm・aria-pressed・aria-label）を差分更新する setResetConfirmUI() を実装し、ボタン非表示時は自動で待機解除するよう連携
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -13,6 +12,7 @@ import {
   ENABLE_DEBUG_TOOLS,
   MAX_DPR,
   POWER_UP_DURATION,
+  POWER_UP_WARN_SEC,
   STAGE_META,
   PlatformDetector,
   escapeHTML,
@@ -156,8 +156,10 @@ const hudCache = {
   bonusText: '',
   bonusLow: false,
   powerVisible: false,
+  powerWarning: false,
   powerPct: -1,
   showResetBtn: null,
+  resetConfirm: false,
   soundOn: null
 };
 
@@ -316,7 +318,7 @@ export function mountDOM() {
       '<div id="btn-sound" class="util-btn" role="button" tabindex="0" data-audio-toggle="true" aria-label="サウンド切替" aria-pressed="false">' +
         SVG_SOUND_OFF +
       '</div>' +
-      '<div id="btn-quick-reset" class="util-btn is-hidden" role="button" tabindex="0" aria-label="リスタート">' +
+      '<div id="btn-quick-reset" class="util-btn is-hidden" role="button" tabindex="0" aria-label="リスタート" aria-pressed="false">' +
         SVG_RESTART +
       '</div>' +
     '</div>' +
@@ -409,8 +411,10 @@ export function mountDOM() {
   hudCache.bonusText = '';
   hudCache.bonusLow = false;
   hudCache.powerVisible = false;
+  hudCache.powerWarning = false;
   hudCache.powerPct = -1;
   hudCache.showResetBtn = null;
+  hudCache.resetConfirm = false;
   hudCache.soundOn = null;
 
   isMounted = true;
@@ -581,6 +585,22 @@ export function updateResetButtonVisibility(visible) {
   if (!uiRefs.btnQuickReset || hudCache.showResetBtn === show) return;
   hudCache.showResetBtn = show;
   uiRefs.btnQuickReset.classList.toggle('is-hidden', !show);
+  if (!show) {
+    setResetConfirmUI(false);
+  }
+}
+
+/**
+ * 下段中央のリスタートボタンの2タップ確認待機表示（.is-confirm）を差分同期
+ * @param {boolean} armed
+ */
+export function setResetConfirmUI(armed) {
+  const isArmed = Boolean(armed);
+  if (!uiRefs.btnQuickReset || hudCache.resetConfirm === isArmed) return;
+  hudCache.resetConfirm = isArmed;
+  uiRefs.btnQuickReset.classList.toggle('is-confirm', isArmed);
+  uiRefs.btnQuickReset.setAttribute('aria-pressed', isArmed ? 'true' : 'false');
+  uiRefs.btnQuickReset.setAttribute('aria-label', isArmed ? 'もう一度タップでリスタート' : 'リスタート');
 }
 
 /**
@@ -661,8 +681,9 @@ export function updateHUD(force = false) {
     if (uiRefs.hudBonus) uiRefs.hudBonus.classList.toggle('is-low', bonusLow);
   }
 
-  // 5) ハイパー電池 3px ゲージ ＆ 画面枠発光
+  // 5) ハイパー電池 3px ゲージ ＆ 画面枠発光（残り POWER_UP_WARN_SEC 以下で警告点滅同期）
   const powerVisible = gameState.powerTimer > 0 && gameState.phase === 'playing';
+  const powerWarning = powerVisible && gameState.powerTimer <= POWER_UP_WARN_SEC;
   const powerPct = powerVisible
     ? Math.round(clamp((gameState.powerTimer / POWER_UP_DURATION) * 100, 0, 100))
     : 0;
@@ -671,6 +692,10 @@ export function updateHUD(force = false) {
     hudCache.powerVisible = powerVisible;
     if (uiRefs.powerBarWrap) uiRefs.powerBarWrap.classList.toggle('is-visible', powerVisible);
     if (uiRefs.powerFrame) uiRefs.powerFrame.classList.toggle('is-active', powerVisible);
+  }
+  if (force || hudCache.powerWarning !== powerWarning) {
+    hudCache.powerWarning = powerWarning;
+    if (uiRefs.powerFrame) uiRefs.powerFrame.classList.toggle('is-warning', powerWarning);
   }
   if (powerVisible && (force || hudCache.powerPct !== powerPct)) {
     hudCache.powerPct = powerPct;

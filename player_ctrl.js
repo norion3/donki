@@ -1,10 +1,11 @@
 /**
  * player_ctrl.js
- * @version v1.3 (No-Damage Flag, Loop-Scaled Clear Bonus & Timeout Bonus Guard - Phase 3)
+ * @version v1.4 (Delayed Rivet Collapse, Power-Up Boss/Furnace Knockback, Aura Warning & Afterglow Timer - Phase 6)
  * @changes
- *   - hurtPlayer() の実被弾時に stageRuntime.tookDamageInStage = true を記録するよう追加
- *   - triggerStageClear() にて周回別クリア基礎点（STAGE_CLEAR_BASE + (loop-1)*STAGE_CLEAR_LOOP_STEP）・有効残タイムボーナス（timedOutInStage時は0）・無傷時 NO DAMAGE +500!（wy + 1.25 の2段オフセット表示）を加算するよう更新
- *   - triggerRivetCollapseClear() にて周回別周回クリア基礎点（LOOP_CLEAR_BONUS + (loop-1)*LOOP_CLEAR_LOOP_STEP）・有効残タイムボーナス（timedOutInStage時は0）・無傷時 NO DAMAGE +500!（wy + 1.50 の2段オフセット表示）を加算するよう更新
+ *   - 100m 杭抜き時の強制小ホップを廃止し、RIVET_HOLE_DELAY_SEC (0.35秒) の遅延崩落（点滅予告後に床穴開放）および進捗表記（RIVET X/8!）を実装
+ *   - ハイパー電池中のボス本体・オイル炉接触をノーダメージ＋控えめな水平押し戻し（vx = pushDir * 2.4、25m 1F 左端炉は必ず右 +1）＋金属音 playClang() へ統一
+ *   - ハイパー電池残り時間 POWER_UP_WARN_SEC (2.0秒) 以下のオーラ専用点滅予告を追加（被弾無敵点滅と完全分離）
+ *   - 余韻演出タイマー（GameOver / StageClear / RivetCollapse）を scheduleSessionTimer() から gameState.afterglowTimer へ移行（デバッグパネル展開中の完全一時停止対応）
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -25,10 +26,12 @@ import {
   PLAYER_PUNCH_DURATION,
   PLAYER_PUNCH_COOLDOWN,
   PLAYER_INVULN_DURATION,
+  POWER_UP_WARN_SEC,
   POWER_UP_ALLOW_JUMP_AND_LADDER,
   AFTERGLOW_GAMEOVER_MS,
   AFTERGLOW_CLEAR_MS,
   AFTERGLOW_RIVET_COLLAPSE_MS,
+  RIVET_HOLE_DELAY_SEC,
   SCORE_VALUES,
   clamp,
   safeFinite
@@ -51,7 +54,6 @@ import {
   entities,
   workBuffers,
   reportFinalScoreOnce,
-  scheduleSessionTimer,
   resetInputFields,
   addScore,
   enqueueFloatText,
@@ -338,13 +340,8 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
     world3D.bossAnim.play('Yes', { loop: THREE.LoopRepeat, force: true });
   }
 
-  // 余韻（Afterglow）完了後にリザルトモーダル表示を通知（世代管理タイマー）
-  scheduleSessionTimer(() => {
-    if (gameState.phase !== 'gameover') return;
-    if (callbacks.onGameOverAfterglow) {
-      callbacks.onGameOverAfterglow();
-    }
-  }, AFTERGLOW_GAMEOVER_MS);
+  // 余韻（Afterglow）タイマーをメインループ visDt 駆動へ移行（デバッグパネル展開中の完全一時停止対応）
+  gameState.afterglowTimer = AFTERGLOW_GAMEOVER_MS * 0.001;
 }
 
 /**
@@ -477,12 +474,7 @@ export function triggerStageClear() {
   if (world3D.friendAnim) world3D.friendAnim.play('Dance', { force: true });
   if (world3D.bossAnim) world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
 
-  scheduleSessionTimer(() => {
-    if (gameState.phase !== 'stage_clear') return;
-    if (callbacks.onStageClearAfterglow) {
-      callbacks.onStageClearAfterglow();
-    }
-  }, AFTERGLOW_CLEAR_MS);
+  gameState.afterglowTimer = AFTERGLOW_CLEAR_MS * 0.001;
 }
 
 /**
@@ -550,17 +542,38 @@ export function triggerRivetCollapseClear() {
     world3D.bossAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 0.9, fade: 0.06, force: true });
   }
 
-  scheduleSessionTimer(() => {
-    if (gameState.phase !== 'rivet_collapse') return;
-    if (callbacks.onRivetCollapseAfterglow) {
-      callbacks.onRivetCollapseAfterglow();
-    }
-  }, AFTERGLOW_RIVET_COLLAPSE_MS);
+  gameState.afterglowTimer = AFTERGLOW_RIVET_COLLAPSE_MS * 0.001;
 }
 
 /* ============================================================================
- * 6. 100m 光る杭（Rivet）引き抜き判定（歩行跨ぎ／パンチ両対応）
+ * 6. 100m 光る杭（Rivet）引き抜き判定 ＆ 遅延崩落更新（歩行跨ぎ／パンチ両対応）
  * ========================================================================== */
+
+/**
+ * 100m 抜かれた杭の 0.35 秒遅延崩落タイマーを固定物理ステップで更新
+ * @param {number} dt 秒
+ */
+function updateRivetHoleDelays(dt) {
+  if (entities.rivets.length === 0) return;
+  for (let i = 0; i < entities.rivets.length; i++) {
+    const r = entities.rivets[i];
+    if (!r.pulled || r.holeOpen !== false) continue;
+
+    r.holeDelay = Math.max(0, safeFinite(r.holeDelay, 0) - dt);
+    const plugGroup = world3D.rivetPlugMap ? world3D.rivetPlugMap.get(r.id) : null;
+
+    if (r.holeDelay <= 0) {
+      r.holeOpen = true;
+      if (plugGroup) {
+        plugGroup.visible = false;
+      }
+      spawnParticles(r.x, r.y - 0.12, 0, 0xfde047, 8, 3.6);
+    } else if (plugGroup) {
+      // 0.35秒間のプラグ点滅予告（視覚と物理を100%一致）
+      plugGroup.visible = Math.floor(r.holeDelay * 24) % 2 === 0;
+    }
+  }
+}
 
 /**
  * プレイヤーの歩行またはパンチによる 100m 杭抜きをチェック・適用
@@ -586,22 +599,39 @@ function checkPlayerRivetPull(punchBox) {
 
     r.pulled = true;
     stageRuntime.pulledRivetCount += 1;
-    applyRivetPulledVisual(r);
+
+    const totalRivets = stageRuntime.totalRivetCount || entities.rivets.length;
+    const isFinalRivet =
+      stageRuntime.totalRivetCount > 0 &&
+      stageRuntime.pulledRivetCount >= stageRuntime.totalRivetCount;
+
+    if (isFinalRivet) {
+      r.holeOpen = true;
+      r.holeDelay = 0;
+      applyRivetPulledVisual(r);
+    } else {
+      // 1〜7本目：ボルト即消失＋床プラグ 0.35 秒遅延崩落で自爆落下を根絶
+      r.holeOpen = false;
+      r.holeDelay = RIVET_HOLE_DELAY_SEC;
+      applyRivetPulledVisual(r);
+      const plugGroup = world3D.rivetPlugMap ? world3D.rivetPlugMap.get(r.id) : null;
+      if (plugGroup) {
+        plugGroup.visible = true;
+      }
+    }
 
     sound.playRivetPull();
     spawnParticles(r.x, r.y + 0.18, 0, 0xfef08a, 14, 5.5);
-    addScore(SCORE_VALUES.RIVET_PULL, r.x, r.y + 0.35, `RIVET! +${SCORE_VALUES.RIVET_PULL}`, 'yellow');
-
-    // 歩いて抜いた直後に自分の足元の穴へ理不尽落下しないよう小ホップ補助
-    if (hitByWalk && !hitByPunch && player.grounded) {
-      player.vy = Math.max(player.vy, 3.6);
-      player.grounded = false;
-      player.fallStartY = player.y;
-      player.wasFalling = false;
-    }
+    addScore(
+      SCORE_VALUES.RIVET_PULL,
+      r.x,
+      r.y + 0.35,
+      `RIVET ${stageRuntime.pulledRivetCount}/${totalRivets}! +${SCORE_VALUES.RIVET_PULL}`,
+      'yellow'
+    );
 
     // 8本すべて抜いたら即座にボス大墜落クリア演出へ
-    if (stageRuntime.totalRivetCount > 0 && stageRuntime.pulledRivetCount >= stageRuntime.totalRivetCount) {
+    if (isFinalRivet) {
       triggerRivetCollapseClear();
       return;
     }
@@ -623,6 +653,9 @@ export function updatePlayer(dt) {
 
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (safeDt <= 0) return;
+
+  // 100m 遅延崩落タイマーを床判定と同一ステップで同期更新
+  updateRivetHoleDelays(safeDt);
 
   const mx = clamp(safeFinite(inputState.moveX, 0), -1, 1);
   const my = clamp(safeFinite(inputState.moveY, 0), -1, 1);
@@ -1058,7 +1091,7 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期
+  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期（残り 2.0 秒専用点滅）
   // --------------------------------------------------------------------------
   const targetZ = player.onLadder ? 1.24 : 0;
   player.z = expLerp(safeFinite(player.z, 0), targetZ, 22, safeDt);
@@ -1074,10 +1107,15 @@ export function updatePlayer(dt) {
   }
 
   if (world3D.playerAura) {
-    world3D.playerAura.visible = isPower;
     if (isPower) {
+      const isPowerWarn = gameState.powerTimer <= POWER_UP_WARN_SEC;
+      world3D.playerAura.visible = isPowerWarn
+        ? (Math.floor(gameState.powerTimer * 14) % 2 === 0)
+        : true;
       world3D.playerAura.rotation.y += safeDt * 4.5;
       world3D.playerAura.rotation.x += safeDt * 2.5;
+    } else {
+      world3D.playerAura.visible = false;
     }
   }
 
@@ -1094,6 +1132,15 @@ export function updatePlayer(dt) {
   for (let i = 0; i < stageDef.furnaces.length; i++) {
     const fn = stageDef.furnaces[i];
     if (Math.abs(player.x - fn.x) < 0.56 && Math.abs((player.y + 0.45) - (fn.y + 0.65)) < 0.68) {
+      if (isPower) {
+        // ハイパー中：ノーダメージ＋控えめな押し戻し（25m 1F左端炉は必ず右 +1）
+        const pushDir = fn.x < -3.5 ? 1 : (player.x < fn.x ? -1 : 1);
+        player.vx = pushDir * 2.4;
+        player.x = clampStageX(fn.x + pushDir * 0.62, 0.35);
+        sound.playClang();
+        spawnParticles(fn.x + pushDir * 0.3, fn.y + 0.65, 0.15, 0xfacc15, 6, 3.6);
+        return;
+      }
       hurtPlayer(player.x < fn.x ? -1 : 1, { label: 'HOT!' });
       return;
     }
@@ -1111,6 +1158,13 @@ export function updatePlayer(dt) {
         player.x < bDef.hurtMinX &&
         Math.abs(player.y - bossCtrl.y) < 1.35
       ) {
+        if (isPower) {
+          player.vx = 2.4;
+          player.x = bDef.hurtMinX + 0.12;
+          sound.playClang();
+          spawnParticles(bDef.hurtMinX, bossCtrl.y + 0.8, 0.15, 0xfacc15, 6, 3.6);
+          return;
+        }
         hurtPlayer(1);
         player.x = bDef.hurtMinX + 0.12;
         return;
@@ -1119,6 +1173,13 @@ export function updatePlayer(dt) {
       // 50m / 100m：巡回ボス本体との距離接触チェック
       if (Math.abs(player.x - bossCtrl.x) < 0.85 && Math.abs((player.y + 0.45) - (bossCtrl.y + 0.75)) < 1.15) {
         const pushDir = player.x < bossCtrl.x ? -1 : 1;
+        if (isPower) {
+          player.vx = pushDir * 2.4;
+          player.x = clampStageX(bossCtrl.x + pushDir * 0.90, 0.35);
+          sound.playClang();
+          spawnParticles(bossCtrl.x + pushDir * 0.45, bossCtrl.y + 0.8, 0.15, 0xfacc15, 6, 3.6);
+          return;
+        }
         hurtPlayer(pushDir);
         player.x = clampStageX(player.x + pushDir * 0.45, 0.35);
         return;

@@ -1,12 +1,9 @@
 /**
  * stages.js
- * @version v1.0 (High-Rise 4 Stages Data & Terrain Helpers - Phase 2)
+ * @version v1.1 (Retractable Ladder Visual-Physics Alignment & Delayed Rivet Hole Flag - Phase 2)
  * @changes
- *   - オリジナル準拠の高層4ステージ定義（25m 6層＋7段目、50m 5層コンベア＋6段目、75m 2系統ロングリフト＋ジャッキ回廊＋6段目、100m 5層ピラミッド＆8本杭＋6段目）を実装
- *   - 水平・傾斜・左端フラット付きフロアの高さ計算 getFloorY() および勾配方向判定を実装
- *   - 100m 杭穴判定・中央崩落判定・統合着地可否判定 isSolidFloorAt() を実装
- *   - 50m 電動伸縮はしご伸長率計算および 75m 循環エレベーター座標計算ヘルパーを実装
- *   - 落下ダメージ時の直前安全床復帰用スポーン探索 findNearestSafeSpawn() を実装
+ *   - 50m 電動伸縮はしごの視覚・物理一致（2段構造下限 54%）に合わせ、getLadderCurrentTopY() の下限係数を 0.35 から 0.54 へ統一
+ *   - 100m 歩行杭抜き時の遅延崩落対応として、isPointOverPulledRivetHole() に穴開放フラグ判定（r.holeOpen !== false）を追加
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -583,7 +580,7 @@ export function getStageDef(stageIndex) {
  * 指定フロア・X座標が「抜かれた杭の穴」の上にあるか判定
  * @param {number} floorIdx
  * @param {number} x
- * @param {Array<{floorIdx:number, x:number, holeHalfWidth:number, pulled:boolean}>|null} rivetsState
+ * @param {Array<{floorIdx:number, x:number, holeHalfWidth:number, pulled:boolean, holeOpen?:boolean}>|null} rivetsState
  * @returns {boolean}
  */
 export function isPointOverPulledRivetHole(floorIdx, x, rivetsState) {
@@ -591,7 +588,7 @@ export function isPointOverPulledRivetHole(floorIdx, x, rivetsState) {
   const sx = safeFinite(x, 0);
   for (let i = 0; i < rivetsState.length; i++) {
     const r = rivetsState[i];
-    if (r.pulled && r.floorIdx === floorIdx) {
+    if (r.pulled && r.holeOpen !== false && r.floorIdx === floorIdx) {
       if (Math.abs(sx - r.x) < r.holeHalfWidth) {
         return true;
       }
@@ -668,7 +665,7 @@ export function isLadderConnectedToTop(ladder, simTimeSec) {
 }
 
 /**
- * はしごの現在の上端 Y 座標を算出（伸縮はしごは下部 35% を残して上下スライド）
+ * はしごの現在の上端 Y 座標を算出（伸縮はしごは下部 54% を残して上下スライド）
  * @param {object} ladder
  * @param {number} simTimeSec
  * @returns {number}
@@ -677,7 +674,7 @@ export function getLadderCurrentTopY(ladder, simTimeSec) {
   if (!ladder) return 0;
   if (!ladder.retractable) return ladder.yTop;
   const ratio = getLadderExtensionRatio(ladder, simTimeSec);
-  const visualFrac = lerp(0.35, 1.0, ratio);
+  const visualFrac = lerp(0.54, 1.0, ratio);
   return lerp(ladder.yBottom, ladder.yTop, visualFrac);
 }
 
