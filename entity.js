@@ -1,13 +1,13 @@
 /**
  * entity.js
- * @version v1.5 (Spiky Hint Removal, Timeout 1500 Refill FX, Loop Difficulty Scaling & Boss/Heroine Quips - Phase 4)
+ * @version v1.6 (Boss AI & Ambient Quip Delegation Refactor - Plan A Phase 4)
  * @changes
- *   - updateEnemies() の紫トゲ敵踏みつけ時日本語ヒント「トゲ！パンチで撃破」を廃止し、無敵時スパムを防ぎつつ短い英単語「SPIKY!」＋金属音 sound.playClang()＋紫スパーク演出へ統一
- *   - updateStageTimers() へ周回別減少間隔（diff.bonusIntervalSec）を適用し、タイムアウト後の BONUS_TIMER_REFILL (1500) 再充填時に上段オフセットの「TIME +1500」表示・粒子・効果音演出を追加
- *   - 周回別難易度パラメータ（diff.bossThrowTempo / diff.enemySpeedMul / diff.canIntervalMul）を 25m ボス投下・通常敵速度・50m エネルギー缶スポーナーへ適用
- *   - プレイ中の巨大ボス＆ヒロインの短い英単語セリフ演出 updateAmbientCharacterQuips()（境界連続禁止シャッフルバッグ・同時発話防止クールダウン・画面端＆HUD回避の内側自動オフセット付）を追加
+ *   - プレイ中の巨大ボス＆ヒロイン英語セリフおよび重複シャッフルバッグ（HEROINE_AMBIENT_QUIPS / BOSS_AMBIENT_QUIPS / drawAmbientQuip / updateAmbientCharacterQuips）を削除し、presentation.js の updateAmbientQuips() 呼び出しへ置換
+ *   - 全4ステージ固有の巨大ボス行動および 100m 大墜落演出（updateBossBarrelThrower / updateBossPatrol / updateBossJackThrower / updateBoss / updateBossCollapseAnim）を削除し、boss_ai.js の updateBoss() 呼び出しへ置換
+ *   - main.js 互換維持のため export { updateBossCollapseAnim } from './boss_ai.js?v=1' を再エクスポート
+ *   - 委譲に伴い未使用となったインポート（lerp / bossCtrl / THREE / createBarrelMesh / world3D / spawnBarrelEntity / spawnJackEntity / expLerpAngle）を整理
  *
- * Tier 3 業務モジュール：全4ステージのギミック・ボス・敵・アイテム・制限時間の統合更新
+ * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
 
 import {
@@ -22,7 +22,6 @@ import {
   STAGE_SPAWNED_SCORE_CAP,
   getLoopDifficulty,
   clamp,
-  lerp,
   safeFinite
 } from './constants.js?v=1';
 
@@ -38,7 +37,6 @@ import {
 import {
   gameState,
   player,
-  bossCtrl,
   stageRuntime,
   entities,
   swapRemoveAt,
@@ -47,24 +45,27 @@ import {
 } from './world_state.js?v=1';
 
 import { sound } from './audio.js?v=1';
-import { THREE, createBarrelMesh } from './materials.js?v=1';
 import {
-  world3D,
   spawnParticles,
   removeEntityMesh,
-  spawnBarrelEntity,
   spawnFireballEntity,
   spawnEnergyCanEntity,
-  spawnJackEntity,
   spawnPickupEntity,
   updateElevatorPlatforms
 } from './world.js?v=1';
 
 import {
   expLerp,
-  expLerpAngle,
   intersectsPointBox2D
 } from './physics.js?v=1';
+
+import {
+  updateAmbientQuips
+} from './presentation.js?v=1';
+
+import {
+  updateBoss
+} from './boss_ai.js?v=1';
 
 import {
   getPunchHitbox,
@@ -134,127 +135,6 @@ function awardSpawnedEntityScore(
 }
 
 /* ============================================================================
- * 0.5 巨大ボス ＆ ヒロインの短い英単語セリフ（境界連続禁止シャッフルバッグ）
- * ========================================================================== */
-
-const HEROINE_AMBIENT_QUIPS = Object.freeze([
-  'HELP!',
-  'SAVE ME!',
-  'HURRY!',
-  'HERE!',
-  'WATCH OUT!'
-]);
-
-const BOSS_AMBIENT_QUIPS = Object.freeze([
-  'ROAR!',
-  'HAHA!',
-  'GRRR!',
-  'BOOM!',
-  'TRY ME!'
-]);
-
-const heroineQuipBag = { items: [], last: '' };
-const bossQuipBag = { items: [], last: '' };
-
-const ambientQuipState = {
-  lastElapsedSec: -1,
-  heroineTimer: 6.0,
-  bossTimer: 10.5,
-  silenceCooldown: 0
-};
-
-/**
- * 境界連続禁止付きシャッフルバッグから偏りなく1語を抽選する
- * @param {readonly string[]} pool
- * @param {{items: string[], last: string}} bagState
- * @returns {string}
- */
-function drawAmbientQuip(pool, bagState) {
-  if (!pool || pool.length === 0) return '';
-  if (bagState.items.length === 0) {
-    const next = pool.slice();
-    for (let i = next.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = next[i];
-      next[i] = next[j];
-      next[j] = tmp;
-    }
-    if (next.length > 1 && next[next.length - 1] === bagState.last) {
-      const swapIdx = Math.floor(Math.random() * (next.length - 1));
-      const tmp = next[next.length - 1];
-      next[next.length - 1] = next[swapIdx];
-      next[swapIdx] = tmp;
-    }
-    bagState.items = next;
-  }
-  const picked = bagState.items.pop() || pool[0];
-  bagState.last = picked;
-  return picked;
-}
-
-/**
- * プレイ中の巨大ボス＆ヒロインによる短い英単語セリフを控えめな間隔で表示する
- * - 同時発話防止クールダウン（3.8秒）と画面端・HUD回避の内側自動オフセットを適用
- * @param {number} dt 秒
- * @param {object} stageDef
- */
-function updateAmbientCharacterQuips(dt, stageDef) {
-  if (!stageDef || gameState.phase !== 'playing') return;
-
-  // 新規ステージ開始またはリトライ検知時にタイマーのみリセット（シャッフルバッグは維持）
-  const elapsed = safeFinite(gameState.elapsedStageSec, 0);
-  if (ambientQuipState.lastElapsedSec < 0 || elapsed < ambientQuipState.lastElapsedSec) {
-    ambientQuipState.heroineTimer = 5.5 + Math.random() * 3.0;
-    ambientQuipState.bossTimer = 9.5 + Math.random() * 3.5;
-    ambientQuipState.silenceCooldown = 1.8;
-  }
-  ambientQuipState.lastElapsedSec = elapsed;
-
-  if (ambientQuipState.silenceCooldown > 0) {
-    ambientQuipState.silenceCooldown = Math.max(0, ambientQuipState.silenceCooldown - dt);
-  }
-  ambientQuipState.heroineTimer -= dt;
-  ambientQuipState.bossTimer -= dt;
-
-  if (ambientQuipState.silenceCooldown > 0) return;
-
-  // ヒロインの短い英単語セリフ（projectWorldToScreen の +0.78 補正を考慮し HUD 被りを防止）
-  if (ambientQuipState.heroineTimer <= 0 && stageDef.heroine) {
-    ambientQuipState.heroineTimer = 8.5 + Math.random() * 4.0;
-    ambientQuipState.silenceCooldown = 3.8;
-    const hr = stageDef.heroine;
-    const hrx = safeFinite(hr.x, 0);
-    const hry = safeFinite(hr.y, 14.85);
-    const hqX = hrx > 1.2 ? hrx - 1.35 : hrx + 1.25;
-    const hqY = hry - 0.15;
-    const phrase = drawAmbientQuip(HEROINE_AMBIENT_QUIPS, heroineQuipBag);
-    if (phrase) {
-      enqueueFloatText(hqX, hqY, phrase, 'pink');
-    }
-    return;
-  }
-
-  // 巨大ボスの短い英単語セリフ（画面端回避のため内側オフセット適用）
-  if (
-    ambientQuipState.bossTimer <= 0 &&
-    stageDef.boss &&
-    bossCtrl.phase !== 'falling' &&
-    bossCtrl.phase !== 'defeated'
-  ) {
-    ambientQuipState.bossTimer = 10.0 + Math.random() * 4.5;
-    ambientQuipState.silenceCooldown = 3.8;
-    const bx = safeFinite(bossCtrl.x, 0);
-    const by = safeFinite(bossCtrl.y, 11.9);
-    const bqX = bx < -1.5 ? bx + 1.30 : (bx > 1.5 ? bx - 1.30 : bx);
-    const bqY = by + 1.05;
-    const phrase = drawAmbientQuip(BOSS_AMBIENT_QUIPS, bossQuipBag);
-    if (phrase) {
-      enqueueFloatText(bqX, bqY, phrase, 'rose');
-    }
-  }
-}
-
-/* ============================================================================
  * 1. ボーナス制限時間 ＆ ハイパー電池タイマー更新（固定物理ステップ同期）
  * ========================================================================== */
 
@@ -305,266 +185,7 @@ function updateStageTimers(dt, diff) {
 }
 
 /* ============================================================================
- * 2. 巨大ボス AI ＆ 全4ステージ固有行動（タル投下 / 巡回 / ジャッキ投下 / 杭防衛）
- * ========================================================================== */
-
-/**
- * 25m：4段階タル転がし演出（待機 → タル山から掴む → 持ち上げ → 押し出し転がし）
- * @param {number} dt
- * @param {object} stageDef
- * @param {object} diff 周回難易度設定
- */
-function updateBossBarrelThrower(dt, stageDef, diff) {
-  const bDef = stageDef.boss;
-  const bossFloor = stageDef.floors[bDef.floorIdx];
-  const bossBaseX = bossCtrl.x;
-  const bossBaseY = bossCtrl.y;
-  const stackTopX = -4.56;
-  const stackTopY = getFloorY(bossFloor, stackTopX) + 1.05;
-  const throwTempo = Math.max(0.5, safeFinite(diff && diff.bossThrowTempo, 1.0));
-
-  if (bossCtrl.phase === 'idle') {
-    bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, Math.PI * 0.42, 8, dt);
-    if (world3D.bossGroup) world3D.bossGroup.rotation.y = bossCtrl.rotY;
-
-    bossCtrl.spawnTimer -= dt;
-    if (bossCtrl.spawnTimer <= 0) {
-      bossCtrl.phase = 'grab';
-      bossCtrl.timer = 0;
-      bossCtrl.released = false;
-      bossCtrl.nextIsIron = Math.random() < diff.ironRatio;
-
-      if (bossCtrl.heldMesh) {
-        removeEntityMesh(bossCtrl.heldMesh);
-        bossCtrl.heldMesh = null;
-      }
-      const held = createBarrelMesh(bossCtrl.nextIsIron);
-      held.position.set(stackTopX, stackTopY, 0.05);
-      held.scale.setScalar(0.85);
-      if (world3D.entityGroup) world3D.entityGroup.add(held);
-      bossCtrl.heldMesh = held;
-
-      if (bossCtrl.nextIsIron) {
-        spawnParticles(stackTopX, stackTopY + 0.2, 0.2, 0x38bdf8, 8, 3.2);
-      }
-      if (world3D.bossAnim) {
-        world3D.bossAnim.play('Walking', { timeScale: 1.2 * throwTempo });
-      }
-    }
-    return;
-  }
-
-  bossCtrl.timer += dt * throwTempo;
-
-  if (bossCtrl.phase === 'grab') {
-    const p = clamp(bossCtrl.timer / 0.34, 0, 1);
-    bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, -Math.PI * 0.42, 14 * throwTempo, dt);
-    if (world3D.bossGroup) world3D.bossGroup.rotation.y = bossCtrl.rotY;
-
-    if (bossCtrl.heldMesh) {
-      const targetX = bossBaseX - 0.65;
-      const targetY = bossBaseY + 1.05;
-      bossCtrl.heldMesh.position.set(
-        lerp(stackTopX, targetX, p),
-        lerp(stackTopY, targetY, p),
-        lerp(0.05, 0.42, p)
-      );
-      bossCtrl.heldMesh.scale.setScalar(lerp(0.85, 1.0, p));
-    }
-    if (p >= 1) {
-      bossCtrl.phase = 'lift';
-      bossCtrl.timer = 0;
-    }
-  } else if (bossCtrl.phase === 'lift') {
-    const p = clamp(bossCtrl.timer / 0.42, 0, 1);
-    bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, Math.PI * 0.46, 11 * throwTempo, dt);
-    if (world3D.bossGroup) world3D.bossGroup.rotation.y = bossCtrl.rotY;
-
-    if (bossCtrl.heldMesh) {
-      const arcAngle = lerp(Math.PI, 0.12, p);
-      const radius = 0.72;
-      bossCtrl.heldMesh.position.set(
-        bossBaseX + Math.cos(arcAngle) * radius,
-        bossBaseY + 1.1 + Math.sin(p * Math.PI) * 0.48,
-        Math.sin(arcAngle) * 0.45
-      );
-      bossCtrl.heldMesh.rotation.z -= dt * 3.5 * throwTempo;
-    }
-    if (p >= 1) {
-      bossCtrl.phase = 'throw';
-      bossCtrl.timer = 0;
-      if (world3D.bossAnim) {
-        world3D.bossAnim.play('Punch', {
-          loop: THREE.LoopOnce,
-          timeScale: 1.45 * throwTempo,
-          fade: 0.05,
-          force: true
-        });
-      }
-    }
-  } else if (bossCtrl.phase === 'throw') {
-    if (!bossCtrl.released && bossCtrl.timer >= 0.11) {
-      bossCtrl.released = true;
-      const relX = bossBaseX + 0.92;
-      const relY = bossBaseY + 1.0;
-
-      if (bossCtrl.heldMesh) {
-        removeEntityMesh(bossCtrl.heldMesh);
-        bossCtrl.heldMesh = null;
-      }
-
-      sound.playPunch();
-      spawnParticles(relX, relY, 0.15, bossCtrl.nextIsIron ? 0x38bdf8 : 0xfbbf24, 7, 3.6);
-      const baseVx = (bossCtrl.nextIsIron ? 3.45 : 2.95) * diff.barrelSpeedMul;
-      spawnBarrelEntity(bossCtrl.nextIsIron, relX, relY, baseVx, 1.5, bDef.floorIdx, true);
-    } else if (!bossCtrl.released && bossCtrl.heldMesh) {
-      bossCtrl.heldMesh.position.x += dt * 2.4 * throwTempo;
-      bossCtrl.heldMesh.position.y -= dt * 0.8 * throwTempo;
-    }
-
-    if (bossCtrl.timer >= 0.42) {
-      bossCtrl.phase = 'idle';
-      bossCtrl.timer = 0;
-      if (world3D.bossAnim) world3D.bossAnim.play('Idle');
-      bossCtrl.spawnTimer = Math.max(
-        diff.barrelIntervalMin,
-        diff.barrelIntervalBase - gameState.elapsedStageSec * 0.012
-      );
-    }
-  }
-}
-
-/**
- * 50m / 100m：ボス巡回行動（左右往復＋100m威嚇）
- * @param {number} dt
- * @param {object} stageDef
- * @param {object} diff
- */
-function updateBossPatrol(dt, stageDef, diff) {
-  const bDef = stageDef.boss;
-  const fl = stageDef.floors[bDef.floorIdx];
-  if (!fl) return;
-
-  const speed = safeFinite(bDef.speed, 1.2) * (0.9 + diff.barrelSpeedMul * 0.15);
-  bossCtrl.x += bossCtrl.dir * speed * dt;
-
-  if (bossCtrl.x >= bDef.patrolMax) {
-    bossCtrl.x = bDef.patrolMax;
-    bossCtrl.dir = -1;
-  } else if (bossCtrl.x <= bDef.patrolMin) {
-    bossCtrl.x = bDef.patrolMin;
-    bossCtrl.dir = 1;
-  }
-
-  bossCtrl.y = getFloorY(fl, bossCtrl.x);
-  const targetRotY = bossCtrl.dir > 0 ? Math.PI * 0.35 : -Math.PI * 0.35;
-  bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, targetRotY, 8, dt);
-
-  if (world3D.bossGroup) {
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
-    world3D.bossGroup.rotation.y = bossCtrl.rotY;
-  }
-}
-
-/**
- * 75m：5F 左端からバウンドジャッキを発射するボス行動
- * @param {number} dt
- * @param {object} stageDef
- * @param {object} diff
- */
-function updateBossJackThrower(dt, stageDef, diff) {
-  const spawner = stageDef.jackSpawner;
-  if (!spawner) return;
-
-  bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, Math.PI * 0.44, 8, dt);
-  if (world3D.bossGroup) world3D.bossGroup.rotation.y = bossCtrl.rotY;
-
-  stageRuntime.jackSpawnTimer -= dt;
-  if (stageRuntime.jackSpawnTimer <= 0) {
-    const fl = stageDef.floors[spawner.floorIdx];
-    const startY = getFloorY(fl, spawner.startX) + 0.55;
-    const vx = spawner.speed * diff.jackSpeedMul;
-    const vy = spawner.bounceVy;
-
-    spawnJackEntity(spawner.startX, startY, vx, vy, spawner.floorIdx);
-    sound.playPunch();
-    spawnParticles(spawner.startX, startY, 0.15, 0xfde047, 7, 3.5);
-
-    if (world3D.bossAnim) {
-      world3D.bossAnim.play('Punch', {
-        loop: THREE.LoopOnce,
-        timeScale: 1.5,
-        fade: 0.05,
-        force: true
-      });
-    }
-
-    stageRuntime.jackSpawnTimer = Math.max(
-      0.95,
-      diff.jackInterval - gameState.elapsedStageSec * 0.008
-    );
-  }
-}
-
-/**
- * ボス行動ディスパッチャ
- * @param {number} dt
- * @param {object} stageDef
- * @param {object} diff
- */
-function updateBoss(dt, stageDef, diff) {
-  if (bossCtrl.mode === 'barrel_thrower') {
-    updateBossBarrelThrower(dt, stageDef, diff);
-  } else if (bossCtrl.mode === 'patrol_boss' || bossCtrl.mode === 'rivet_boss') {
-    updateBossPatrol(dt, stageDef, diff);
-  } else if (bossCtrl.mode === 'jack_thrower') {
-    updateBossJackThrower(dt, stageDef, diff);
-  }
-}
-
-/**
- * 100m 全8本杭抜き完了後のボス約12m大墜落＆着地衝撃演出（rivet_collapse フェーズ専用）
- * @param {number} dt 秒
- */
-export function updateBossCollapseAnim(dt) {
-  const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
-  if (!world3D.bossGroup) return;
-
-  if (bossCtrl.collapseDelay > 0) {
-    bossCtrl.collapseDelay = Math.max(0, bossCtrl.collapseDelay - safeDt);
-    // 墜落直前のガタガタ震え
-    const jitter = Math.sin(gameState.simTimeSec * 45.0) * 0.09;
-    world3D.bossGroup.position.set(bossCtrl.x + jitter, bossCtrl.y, 0);
-    return;
-  }
-
-  if (!bossCtrl.collapseLanded) {
-    bossCtrl.vy -= 21.0 * safeDt;
-    bossCtrl.y += bossCtrl.vy * safeDt;
-    world3D.bossGroup.rotation.z += safeDt * 4.2;
-
-    if (bossCtrl.y <= 0.0) {
-      bossCtrl.y = 0.0;
-      bossCtrl.vy = 0;
-      bossCtrl.collapseLanded = true;
-      bossCtrl.phase = 'defeated';
-      gameState.shakeTimer = 0.36;
-
-      world3D.bossGroup.rotation.z = Math.PI; // 頭から真っ逆さまに激突
-      sound.playSmash();
-      spawnParticles(bossCtrl.x, 0.4, 0, 0xdc2626, 26, 7.2);
-      spawnParticles(bossCtrl.x, 0.4, 0, 0xfef08a, 18, 6.2);
-
-      if (world3D.bossAnim) {
-        world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
-      }
-    }
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
-  }
-}
-
-/* ============================================================================
- * 3. 25m タル更新（転がり・はしご直下落下・オイル炉点火・パンチ/跳躍/接触）
+ * 2. 25m タル更新（転がり・はしご直下落下・オイル炉点火・パンチ/跳躍/接触）
  * ========================================================================== */
 
 /**
@@ -777,7 +398,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 4. 50m 反転コンベア ＆ エネルギー缶更新
+ * 3. 50m 反転コンベア ＆ エネルギー缶更新
  * ========================================================================== */
 
 /**
@@ -962,7 +583,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 5. 75m バウンドジャッキ更新（放物線跳躍・右端落下・飛び越え・ハイパー粉砕）
+ * 4. 75m バウンドジャッキ更新（放物線跳躍・右端落下・飛び越え・ハイパー粉砕）
  * ========================================================================== */
 
 /**
@@ -1077,7 +698,7 @@ function updateJacks(dt, stageDef, punchBox) {
 }
 
 /* ============================================================================
- * 6. 巡回敵（walker）＆ トゲ敵（spiky）更新
+ * 5. 巡回敵（walker）＆ トゲ敵（spiky）更新
  * ========================================================================== */
 
 /**
@@ -1183,7 +804,7 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 7. 火の玉ボット（Fireball）追跡 AI 更新（はしご昇降・100m 杭穴手前反転）
+ * 6. 火の玉ボット（Fireball）追跡 AI 更新（はしご昇降・100m 杭穴手前反転）
  * ========================================================================== */
 
 /**
@@ -1464,7 +1085,7 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 8. 100m 杭の脈動ビジュアル・木箱破壊・電池＆コイン回収
+ * 7. 100m 杭の脈動ビジュアル・木箱破壊・電池＆コイン回収
  * ========================================================================== */
 
 /**
@@ -1572,7 +1193,7 @@ function updateCratesAndPickups(dt, punchBox) {
 }
 
 /* ============================================================================
- * 9. 統合更新エントリ（固定物理サブステップから毎ステップ呼び出し）
+ * 8. 統合更新エントリ（固定物理サブステップから毎ステップ呼び出し）
  * ========================================================================== */
 
 /**
@@ -1587,7 +1208,7 @@ export function stepStageElevators() {
 }
 
 /**
- * 全4ステージのタイマー・ボス・タル・コンベア＆缶・ジャッキ・敵・火の玉・杭・木箱＆アイテムを一括更新
+ * 全4ステージのタイマー・台詞・ボス・タル・コンベア＆缶・ジャッキ・敵・火の玉・杭・木箱＆アイテムを一括更新
  * @param {number} dt 秒（固定サブステップ幅）
  */
 export function updateAllEntities(dt) {
@@ -1604,7 +1225,7 @@ export function updateAllEntities(dt) {
   updateStageTimers(safeDt, diff);
   if (gameState.phase !== 'playing') return;
 
-  updateAmbientCharacterQuips(safeDt, stageDef);
+  updateAmbientQuips(safeDt, stageDef);
 
   updateBoss(safeDt, stageDef, diff);
   updateBarrels(safeDt, stageDef, diff, punchBox);
@@ -1625,3 +1246,9 @@ export function updateAllEntities(dt) {
   updateRivetsVisual();
   updateCratesAndPickups(safeDt, punchBox);
 }
+
+/* ============================================================================
+ * 9. main.js 互換用再エクスポート（boss_ai.js ファサード維持）
+ * ========================================================================== */
+
+export { updateBossCollapseAnim } from './boss_ai.js?v=1';
