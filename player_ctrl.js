@@ -1,11 +1,9 @@
 /**
  * player_ctrl.js
- * @version v1.4 (Delayed Rivet Collapse, Power-Up Boss/Furnace Knockback, Aura Warning & Afterglow Timer - Phase 6)
+ * @version v1.6 (Down-Button Unbiased Random Gesture & Goal Random Gesture Sequencer - Phase 5)
  * @changes
- *   - 100m 杭抜き時の強制小ホップを廃止し、RIVET_HOLE_DELAY_SEC (0.35秒) の遅延崩落（点滅予告後に床穴開放）および進捗表記（RIVET X/8!）を実装
- *   - ハイパー電池中のボス本体・オイル炉接触をノーダメージ＋控えめな水平押し戻し（vx = pushDir * 2.4、25m 1F 左端炉は必ず右 +1）＋金属音 playClang() へ統一
- *   - ハイパー電池残り時間 POWER_UP_WARN_SEC (2.0秒) 以下のオーラ専用点滅予告を追加（被弾無敵点滅と完全分離）
- *   - 余韻演出タイマー（GameOver / StageClear / RivetCollapse）を scheduleSessionTimer() から gameState.afterglowTimer へ移行（デバッグパネル展開中の完全一時停止対応）
+ *   - 下ボタン時の 'Sitting' を廃止し、はしご上端・下端（|x - lad.x| < 0.72）およびリフト上を除外した場所で実在クリップ動的フィルタ＋境界連続禁止付きシャッフルバッグによるランダムジェスチャー（正面向き・押し中ループ・移動／ジャンプ／パンチ即キャンセル＆パンチ即時向きスナップ）を実装
+ *   - ステージクリア（25m/50m/75m）および 100m 杭抜き崩落クリア共通のゴール時ジェスチャーシーケンサー（単独3種＋2段コンボ4種から実在クリップのみで重複ゼロ生成・ヒロイン連動・境界連続禁止シャッフルバッグ）を実装
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -19,6 +17,8 @@ import {
   PLAYER_GRAVITY_NORMAL,
   PLAYER_GRAVITY_SHORT_HOP,
   PLAYER_MAX_FALL_VY,
+  PLAYER_HEAD_HEIGHT,
+  STAGE_BEAM_THICKNESS,
   PLAYER_FALL_DAMAGE_THRESHOLD,
   ABYSS_Y,
   PLAYER_COYOTE_TIME,
@@ -91,6 +91,312 @@ const callbacks = {
   onRivetCollapseAfterglow: null,
   onForceReleaseInput: null
 };
+
+/** はしご途中脱出時の上階天井貫通封鎖対象フロアID（-1 で無効） */
+let ladderCeilingBlockFloorIdx = -1;
+
+/** 空中ジャンプ（WalkJump）時のモデルローカル浮き相殺用 Y 視覚オフセット */
+let airVisualOffsetY = 0;
+
+/* ============================================================================
+ * 1.5 偏らないランダムジェスチャー（シャッフルバッグ＆ゴールシーケンサー）
+ * ========================================================================== */
+
+/** 下ボタン用ジェスチャー候補（実在クリップのみ動的採用・Sitting 廃止） */
+const DOWN_GESTURE_CANDIDATES = Object.freeze(['Wave', 'Yes', 'No', 'Dance', 'ThumbsUp']);
+
+/** 下ボタン用シャッフルバッグ（セッション中保持しリトライ・ステージ切替でも偏り防止） */
+const downGestureBagState = {
+  bag: [],
+  lastKey: null,
+  sig: ''
+};
+
+/** 現在再生中の下ボタンジェスチャー名（null で非ジェスチャー中） */
+let activeDownGesture = null;
+
+/** ゴール時ランダム演出パターン定義（単独3種＋2段コンボ4種・ヒロイン連動） */
+const GOAL_GESTURE_PATTERNS = Object.freeze([
+  // 単独パターン（3種）
+  Object.freeze({
+    id: 'solo_dance',
+    player: Object.freeze([
+      Object.freeze({ clip: 'Dance', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Dance', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  Object.freeze({
+    id: 'solo_wave',
+    player: Object.freeze([
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  Object.freeze({
+    id: 'solo_thumbs',
+    player: Object.freeze([
+      Object.freeze({ clip: 'ThumbsUp', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Dance', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  // 2段コンボパターン（4種）
+  Object.freeze({
+    id: 'combo_jump_wave',
+    player: Object.freeze([
+      Object.freeze({ clip: 'Jump', timeScale: 1.1, loop: THREE.LoopOnce, duration: 0.65 }),
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Yes', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0.65 }),
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  Object.freeze({
+    id: 'combo_yes_dance',
+    player: Object.freeze([
+      Object.freeze({ clip: 'Yes', timeScale: 1.05, loop: THREE.LoopOnce, duration: 0.68 }),
+      Object.freeze({ clip: 'Dance', timeScale: 1.05, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0.68 }),
+      Object.freeze({ clip: 'Dance', timeScale: 1.05, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  Object.freeze({
+    id: 'combo_thumbs_dance',
+    player: Object.freeze([
+      Object.freeze({ clip: 'ThumbsUp', timeScale: 1.05, loop: THREE.LoopOnce, duration: 0.80 }),
+      Object.freeze({ clip: 'Dance', timeScale: 1.05, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Yes', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0.80 }),
+      Object.freeze({ clip: 'Dance', timeScale: 1.05, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  }),
+  Object.freeze({
+    id: 'combo_wave_jump',
+    player: Object.freeze([
+      Object.freeze({ clip: 'Wave', timeScale: 1.15, loop: THREE.LoopOnce, duration: 0.90 }),
+      Object.freeze({ clip: 'Jump', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ]),
+    friend: Object.freeze([
+      Object.freeze({ clip: 'Dance', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0.90 }),
+      Object.freeze({ clip: 'Wave', timeScale: 1.0, loop: THREE.LoopRepeat, duration: 0 })
+    ])
+  })
+]);
+
+/** ゴール演出用シャッフルバッグ（周回・リトライを跨いで偏り防止） */
+const goalGestureBagState = {
+  bag: [],
+  lastKey: null,
+  sig: ''
+};
+
+/** ゴール演出シーケンサー実行ステート */
+const goalGestureSeq = {
+  pattern: null,
+  stepIdx: 0,
+  elapsed: 0
+};
+
+/**
+ * AnimController 内に指定クリップが実在するか安全判定
+ * @param {object|null} animCtrl
+ * @param {string} clipName
+ * @returns {boolean}
+ */
+function hasAnimClip(animCtrl, clipName) {
+  if (!animCtrl || !animCtrl.actions || !clipName) return false;
+  if (typeof animCtrl.actions.has === 'function') {
+    return animCtrl.actions.has(clipName);
+  }
+  return Object.prototype.hasOwnProperty.call(animCtrl.actions, clipName) && Boolean(animCtrl.actions[clipName]);
+}
+
+/**
+ * Fisher-Yates シャッフル＋境界連続禁止付きシャッフルバッグから 1 要素を抽選
+ * @template T
+ * @param {{bag: T[], lastKey: string|null, sig: string}} bagState
+ * @param {T[]} validItems
+ * @param {(item: T) => string} [getKey]
+ * @returns {T|null}
+ */
+function drawFromShuffleBag(bagState, validItems, getKey) {
+  if (!Array.isArray(validItems) || validItems.length === 0) return null;
+  const keyOf = typeof getKey === 'function' ? getKey : (item) => String(item);
+
+  let sig = '';
+  for (let i = 0; i < validItems.length; i++) {
+    sig += (i > 0 ? '|' : '') + keyOf(validItems[i]);
+  }
+  if (bagState.sig !== sig) {
+    bagState.sig = sig;
+    bagState.bag.length = 0;
+  }
+
+  if (bagState.bag.length === 0) {
+    for (let i = 0; i < validItems.length; i++) {
+      bagState.bag.push(validItems[i]);
+    }
+    for (let i = bagState.bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = bagState.bag[i];
+      bagState.bag[i] = bagState.bag[j];
+      bagState.bag[j] = tmp;
+    }
+    const topIdx = bagState.bag.length - 1;
+    if (bagState.bag.length > 1 && bagState.lastKey !== null && keyOf(bagState.bag[topIdx]) === bagState.lastKey) {
+      const swapIdx = Math.floor(Math.random() * topIdx);
+      const tmp = bagState.bag[topIdx];
+      bagState.bag[topIdx] = bagState.bag[swapIdx];
+      bagState.bag[swapIdx] = tmp;
+    }
+  }
+
+  const picked = bagState.bag.pop();
+  bagState.lastKey = keyOf(picked);
+  return picked;
+}
+
+/**
+ * 下ボタン用の次のランダムジェスチャーを実在クリップのみから偏りなく抽選
+ * @returns {string|null}
+ */
+function drawNextDownGesture() {
+  if (!world3D.playerAnim) return null;
+  const validClips = [];
+  for (let i = 0; i < DOWN_GESTURE_CANDIDATES.length; i++) {
+    const name = DOWN_GESTURE_CANDIDATES[i];
+    if (hasAnimClip(world3D.playerAnim, name)) {
+      validClips.push(name);
+    }
+  }
+  return drawFromShuffleBag(downGestureBagState, validClips);
+}
+
+/**
+ * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < 0.72）にあるか判定
+ * @param {object} stageDef
+ * @param {number} floorIdx
+ * @param {number} x
+ * @returns {boolean}
+ */
+function isNearAnyFloorLadder(stageDef, floorIdx, x) {
+  if (!stageDef || !Array.isArray(stageDef.ladders)) return false;
+  const ladders = stageDef.ladders;
+  for (let i = 0; i < ladders.length; i++) {
+    const lad = ladders[i];
+    if (lad.fromFloor !== floorIdx && lad.toFloor !== floorIdx) continue;
+    if (Math.abs(x - lad.x) < 0.72) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * ゴール演出シーケンサーの指定ステップをプレイヤー＆ヒロインへ再生
+ * @param {object} pattern
+ * @param {number} stepIdx
+ */
+function playGoalStep(pattern, stepIdx) {
+  if (!pattern) return;
+  const pStep = pattern.player[stepIdx];
+  if (pStep && world3D.playerAnim) {
+    world3D.playerAnim.play(pStep.clip, {
+      loop: pStep.loop,
+      timeScale: pStep.timeScale,
+      fade: stepIdx === 0 ? 0.08 : 0.12,
+      force: true
+    });
+  }
+  const fStep = pattern.friend[stepIdx];
+  if (fStep && world3D.friendAnim) {
+    world3D.friendAnim.play(fStep.clip, {
+      loop: fStep.loop,
+      timeScale: fStep.timeScale,
+      fade: stepIdx === 0 ? 0.08 : 0.12,
+      force: true
+    });
+  }
+}
+
+/**
+ * ゴール演出シーケンサーをリセット
+ */
+function resetGoalGestureSequence() {
+  goalGestureSeq.pattern = null;
+  goalGestureSeq.stepIdx = 0;
+  goalGestureSeq.elapsed = 0;
+}
+
+/**
+ * 実在クリップのみを含むゴール演出パターン一覧から偏りなく1種を抽選して再生開始
+ */
+function startGoalGestureSequence() {
+  resetGoalGestureSequence();
+  if (!world3D.playerAnim) return;
+
+  const validPatterns = [];
+  for (let i = 0; i < GOAL_GESTURE_PATTERNS.length; i++) {
+    const pat = GOAL_GESTURE_PATTERNS[i];
+    let allValid = true;
+    for (let j = 0; j < pat.player.length; j++) {
+      if (!hasAnimClip(world3D.playerAnim, pat.player[j].clip)) {
+        allValid = false;
+        break;
+      }
+    }
+    if (allValid && world3D.friendAnim) {
+      for (let j = 0; j < pat.friend.length; j++) {
+        if (!hasAnimClip(world3D.friendAnim, pat.friend[j].clip)) {
+          allValid = false;
+          break;
+        }
+      }
+    }
+    if (allValid) {
+      validPatterns.push(pat);
+    }
+  }
+
+  const chosen = drawFromShuffleBag(goalGestureBagState, validPatterns, (p) => p.id);
+  if (!chosen) return;
+
+  goalGestureSeq.pattern = chosen;
+  goalGestureSeq.stepIdx = 0;
+  goalGestureSeq.elapsed = 0;
+  playGoalStep(chosen, 0);
+}
+
+/**
+ * ゴール演出シーケンサーの 2 段コンボ遷移を時間更新
+ * @param {number} dt 秒
+ */
+function updateGoalGestureSequence(dt) {
+  const pattern = goalGestureSeq.pattern;
+  if (!pattern) return;
+  const curIdx = goalGestureSeq.stepIdx;
+  if (curIdx + 1 >= pattern.player.length) return;
+
+  const curStep = pattern.player[curIdx];
+  const holdSec = safeFinite(curStep && curStep.duration, 0);
+  if (holdSec <= 0) return;
+
+  goalGestureSeq.elapsed += dt;
+  if (goalGestureSeq.elapsed >= holdSec) {
+    goalGestureSeq.stepIdx = curIdx + 1;
+    goalGestureSeq.elapsed = 0;
+    playGoalStep(pattern, goalGestureSeq.stepIdx);
+  }
+}
 
 /**
  * Tier 4（main.js）からフェーズ遷移・入力解放用コールバックを登録
@@ -280,8 +586,11 @@ function warpPlayerToSafeRecovery() {
   player.onLadder = null;
   player.onElevator = null;
   player.isCrouching = false;
+  activeDownGesture = null;
   player.wasFalling = false;
   player.fallStartY = safe.y;
+  ladderCeilingBlockFloorIdx = -1;
+  airVisualOffsetY = 0;
 
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, 0);
@@ -313,8 +622,12 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   player.onLadder = null;
   player.onElevator = null;
   player.isCrouching = false;
+  activeDownGesture = null;
+  resetGoalGestureSequence();
   player.punchTimer = 0;
   workBuffers.punchBox.active = false;
+  ladderCeilingBlockFloorIdx = -1;
+  airVisualOffsetY = 0;
 
   player.deathTargetX = findSafeDeathX(player.x, player.currentFloorIdx, knockDir || -player.facing);
   player.deathZ = 0.34;
@@ -392,11 +705,13 @@ export function hurtPlayer(knockDir = 0, options = {}) {
     player.onLadder = null;
     player.onElevator = null;
     player.isCrouching = false;
+    activeDownGesture = null;
     player.vy = 5.4;
     player.vx = (knockDir || -player.facing) * 3.4;
     player.grounded = false;
     player.wasFalling = false;
     player.fallStartY = player.y;
+    ladderCeilingBlockFloorIdx = -1;
   }
 }
 
@@ -458,10 +773,14 @@ export function triggerStageClear() {
 
   player.onLadder = null;
   player.onElevator = null;
+  player.isCrouching = false;
+  activeDownGesture = null;
   player.vx = 0;
   player.vy = 0;
   player.punchTimer = 0;
   workBuffers.punchBox.active = false;
+  ladderCeilingBlockFloorIdx = -1;
+  airVisualOffsetY = 0;
   if (hr) {
     player.y = hr.y;
   }
@@ -470,8 +789,7 @@ export function triggerStageClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
-  if (world3D.playerAnim) world3D.playerAnim.play('Dance', { force: true });
-  if (world3D.friendAnim) world3D.friendAnim.play('Dance', { force: true });
+  startGoalGestureSequence();
   if (world3D.bossAnim) world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
 
   gameState.afterglowTimer = AFTERGLOW_CLEAR_MS * 0.001;
@@ -524,10 +842,14 @@ export function triggerRivetCollapseClear() {
   // プレイヤーが中央崩落範囲に居た場合は左右の安全な外枠へスライド退避
   player.onLadder = null;
   player.onElevator = null;
+  player.isCrouching = false;
+  activeDownGesture = null;
   player.vx = 0;
   player.vy = 0;
   player.punchTimer = 0;
   workBuffers.punchBox.active = false;
+  ladderCeilingBlockFloorIdx = -1;
+  airVisualOffsetY = 0;
   if (Math.abs(player.x) < 2.25) {
     player.x = player.x < 0 ? -2.95 : 2.95;
   }
@@ -536,8 +858,7 @@ export function triggerRivetCollapseClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
-  if (world3D.playerAnim) world3D.playerAnim.play('Dance', { force: true });
-  if (world3D.friendAnim) world3D.friendAnim.play('Dance', { force: true });
+  startGoalGestureSequence();
   if (world3D.bossAnim) {
     world3D.bossAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 0.9, fade: 0.06, force: true });
   }
@@ -680,10 +1001,17 @@ export function updatePlayer(dt) {
     }
   }
 
-  // パンチ入力取り込み
+  // パンチ入力取り込み（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ）
   if (inputState.punchPressed) {
     inputState.punchPressed = false;
     if (player.punchCooldown <= 0 && !player.onLadder) {
+      if (activeDownGesture !== null || player.isCrouching) {
+        activeDownGesture = null;
+        player.isCrouching = false;
+        if (world3D.playerGroup) {
+          world3D.playerGroup.rotation.y = player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        }
+      }
       player.punchTimer = PLAYER_PUNCH_DURATION;
       player.punchCooldown = PLAYER_PUNCH_COOLDOWN;
       sound.playPunch();
@@ -722,10 +1050,13 @@ export function updatePlayer(dt) {
         player.onLadder = lad;
         player.onElevator = null;
         player.grounded = false;
+        player.isCrouching = false;
+        activeDownGesture = null;
         player.vx = 0;
         player.vy = 0;
         player.wasFalling = false;
         player.fallStartY = player.y;
+        ladderCeilingBlockFloorIdx = -1;
         break;
       }
 
@@ -735,10 +1066,13 @@ export function updatePlayer(dt) {
         player.onElevator = null;
         player.y = lad.yTop - 0.14;
         player.grounded = false;
+        player.isCrouching = false;
+        activeDownGesture = null;
         player.vx = 0;
         player.vy = 0;
         player.wasFalling = false;
         player.fallStartY = player.y;
+        ladderCeilingBlockFloorIdx = -1;
         break;
       }
     }
@@ -755,6 +1089,7 @@ export function updatePlayer(dt) {
     player.x = expLerp(player.x, lad.x, 16, safeDt);
     player.y += my * PLAYER_LADDER_SPEED * safeDt;
     player.isCrouching = false;
+    activeDownGesture = null;
     player.wasFalling = false;
     player.fallStartY = player.y;
 
@@ -764,16 +1099,27 @@ export function updatePlayer(dt) {
     }
 
     if (player.jumpBufferTimer > 0 && canJumpAndLadder) {
-      // はしごからのジャンプ脱出
+      // はしごからの脱出（50m 未接続伸縮はしごは横飛び降り制限、固定・接続済みも yTop - 0.45u 以下は上階天井強制適用）
+      const isDisconnectedRetract = lad.retractable && !topConnected;
+      const isBelowTopExitZone = player.y < lad.yTop - 0.45;
+
       player.onLadder = null;
-      player.vy = PLAYER_LADDER_JUMP_VY;
       player.vx = mx * 4.4;
       player.jumpBufferTimer = 0;
       player.fallStartY = player.y;
-      player.wasFalling = false;
-      sound.playJump();
-      if (world3D.playerAnim) {
-        world3D.playerAnim.play('Jump', { loop: THREE.LoopOnce, force: true });
+
+      if (isDisconnectedRetract) {
+        player.vy = 0;
+        player.wasFalling = true;
+        ladderCeilingBlockFloorIdx = lad.toFloor;
+      } else {
+        player.vy = PLAYER_LADDER_JUMP_VY;
+        player.wasFalling = false;
+        ladderCeilingBlockFloorIdx = isBelowTopExitZone ? lad.toFloor : -1;
+        sound.playJump();
+        if (world3D.playerAnim) {
+          world3D.playerAnim.play('WalkJump', { loop: THREE.LoopOnce, timeScale: 1.2, force: true });
+        }
       }
     } else if (topConnected && player.y >= lad.yTop) {
       // 上階へ登り切り
@@ -833,7 +1179,23 @@ export function updatePlayer(dt) {
   // --------------------------------------------------------------------------
   else {
     const maxSpeed = isPower ? PLAYER_POWER_SPEED : PLAYER_MAX_SPEED;
-    player.isCrouching = player.grounded && my < -0.60 && absMy > absMx * 1.45;
+    const wantDownGesture =
+      player.grounded &&
+      !player.onElevator &&
+      player.punchTimer <= 0 &&
+      my < -0.60 &&
+      absMy > absMx * 1.45 &&
+      !isNearAnyFloorLadder(stageDef, player.currentFloorIdx, player.x);
+
+    if (wantDownGesture) {
+      if (activeDownGesture === null) {
+        activeDownGesture = drawNextDownGesture();
+      }
+      player.isCrouching = activeDownGesture !== null;
+    } else {
+      player.isCrouching = false;
+      activeDownGesture = null;
+    }
 
     if (player.isCrouching) {
       player.vx = expDamp(player.vx, 0.78, safeDt);
@@ -867,13 +1229,16 @@ export function updatePlayer(dt) {
       player.vy = PLAYER_JUMP_VY;
       player.grounded = false;
       player.onElevator = null;
+      player.isCrouching = false;
+      activeDownGesture = null;
       player.coyoteTimer = 0;
       player.jumpBufferTimer = 0;
       player.wasFalling = false;
       player.fallStartY = player.y;
+      ladderCeilingBlockFloorIdx = -1;
       sound.playJump();
       if (world3D.playerAnim) {
-        world3D.playerAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 1.2, force: true });
+        world3D.playerAnim.play('WalkJump', { loop: THREE.LoopOnce, timeScale: 1.2, force: true });
       }
     }
 
@@ -944,6 +1309,36 @@ export function updatePlayer(dt) {
     }
 
     // ------------------------------------------------------------------------
+    // 2.5) 上昇中の天井ヘッドバンプ判定（上階への頭突き出し・鉄骨めり込み防止）
+    // ------------------------------------------------------------------------
+    if (!ridingElev && player.vy > 0) {
+      const floorsForCeil = stageDef.floors;
+      for (let i = 0; i < floorsForCeil.length; i++) {
+        const fl = floorsForCeil[i];
+        if (!isSolidFloorAt(fl, player.x, entities.rivets, stageRuntime.isCollapsed, 0.04)) {
+          continue;
+        }
+        const ceilY = getFloorY(fl, player.x) - STAGE_BEAM_THICKNESS;
+        const forceBlockCeil = (ladderCeilingBlockFloorIdx === fl.id);
+        const wasUnderCeil = (prevY + PLAYER_HEAD_HEIGHT <= ceilY + 0.15);
+
+        if ((wasUnderCeil || forceBlockCeil) && (player.y + PLAYER_HEAD_HEIGHT > ceilY)) {
+          const clampedY = ceilY - PLAYER_HEAD_HEIGHT;
+          player.y = forceBlockCeil && !wasUnderCeil
+            ? Math.min(player.y, Math.max(prevY, clampedY))
+            : clampedY;
+          player.vy = 0;
+          player.wasFalling = true;
+          player.fallStartY = player.y;
+          ladderCeilingBlockFloorIdx = -1;
+          break;
+        }
+      }
+    } else if (player.vy <= 0 && ladderCeilingBlockFloorIdx !== -1) {
+      ladderCeilingBlockFloorIdx = -1;
+    }
+
+    // ------------------------------------------------------------------------
     // 3) 固体フロア着地判定（100m 杭穴・中央崩落・75m 島フロア全対応）
     // ------------------------------------------------------------------------
     let landedOnSolidFloor = false;
@@ -970,7 +1365,7 @@ export function updatePlayer(dt) {
       const fallingOntoFloor =
         !ridingElev &&
         player.vy <= 0 &&
-        prevY >= floorY - 0.26 &&
+        prevY >= floorY - 0.08 &&
         player.y <= floorY + 0.10;
 
       if (wasOnThisFloor || steppingOffElevToFloor || fallingOntoFloor) {
@@ -985,6 +1380,7 @@ export function updatePlayer(dt) {
         player.currentFloorIdx = i;
         player.wasFalling = false;
         player.fallStartY = floorY;
+        ladderCeilingBlockFloorIdx = -1;
         landedOnSolidFloor = true;
 
         // 高所落下ダメージ判定（>= 2.30 ユニットで 1ダメージ＋直前安全床復帰）
@@ -1017,6 +1413,7 @@ export function updatePlayer(dt) {
           player.onElevator = plat;
           player.wasFalling = false;
           player.fallStartY = plat.y;
+          ladderCeilingBlockFloorIdx = -1;
 
           if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD) {
             hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
@@ -1050,6 +1447,7 @@ export function updatePlayer(dt) {
       player.currentFloorIdx = 0;
       player.wasFalling = false;
       player.fallStartY = f0Y;
+      ladderCeilingBlockFloorIdx = -1;
 
       if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD) {
         hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
@@ -1069,17 +1467,24 @@ export function updatePlayer(dt) {
       player.fallStartY = player.y;
     }
 
-    // 向き・アニメーション更新
-    const targetRotY = player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    if (!player.grounded || player.onElevator || player.punchTimer > 0) {
+      player.isCrouching = false;
+      activeDownGesture = null;
+    }
+
+    // 向き・アニメーション更新（ジェスチャー中はカメラ正面へ回転）
+    const targetRotY = (player.isCrouching && activeDownGesture !== null)
+      ? 0
+      : (player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
     if (world3D.playerGroup) {
       world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, targetRotY, 16, safeDt);
     }
 
     if (world3D.playerAnim && player.punchTimer <= 0) {
       if (!player.grounded) {
-        // ジャンプ中は Jump モーションを維持
-      } else if (player.isCrouching) {
-        world3D.playerAnim.play('Sitting');
+        // ジャンプ中は WalkJump モーションを維持
+      } else if (player.isCrouching && activeDownGesture !== null) {
+        world3D.playerAnim.play(activeDownGesture, { loop: THREE.LoopRepeat, fade: 0.12 });
       } else if (Math.abs(player.vx) > 2.4) {
         world3D.playerAnim.play('Running', { timeScale: isPower ? 1.35 : 1.1 });
       } else if (Math.abs(player.vx) > 0.35) {
@@ -1096,8 +1501,11 @@ export function updatePlayer(dt) {
   const targetZ = player.onLadder ? 1.24 : 0;
   player.z = expLerp(safeFinite(player.z, 0), targetZ, 22, safeDt);
 
+  const targetAirOffsetY = (!player.grounded && !player.onLadder && !player.onElevator) ? -0.12 : 0;
+  airVisualOffsetY = expLerp(airVisualOffsetY, targetAirOffsetY, 22, safeDt);
+
   if (world3D.playerGroup) {
-    world3D.playerGroup.position.set(player.x, player.y, player.z);
+    world3D.playerGroup.position.set(player.x, player.y + airVisualOffsetY, player.z);
     if (player.invulnTimer > 0) {
       // 時間ベース点滅（120Hz 倍速防止）
       world3D.playerGroup.visible = Math.floor(player.invulnTimer * 18) % 2 === 0;
@@ -1297,6 +1705,8 @@ export function updatePlayerGameOverAnim(dt) {
  */
 export function updatePlayerStageClearAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
+  updateGoalGestureSequence(safeDt);
+
   const stageDef = stageRuntime.stageDef;
   const hr = stageDef ? stageDef.heroine : null;
   if (!hr || !world3D.playerGroup || !world3D.friendGroup) return;
@@ -1325,6 +1735,8 @@ export function updatePlayerStageClearAnim(dt) {
  */
 export function updatePlayerRivetCollapseAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
+  updateGoalGestureSequence(safeDt);
+
   if (!world3D.playerGroup) return;
   world3D.playerGroup.position.set(player.x, player.y, 0.06);
   world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0, 8, safeDt);

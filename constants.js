@@ -1,10 +1,8 @@
 /**
  * constants.js
- * @version v1.4 (Bonus Timer Interval Relaxation, Rivet Hole Delay & Power-Up Warning Constants - Phase 1)
+ * @version v1.6 (Floating Hyper Battery SSOT Constants - Phase 1)
  * @changes
- *   - ボーナス制限時間の減少間隔（BONUS_TIMER_INTERVAL_SEC）を 1.5秒 から 1.7秒 へ緩和（遅延稼ぎ封鎖を維持しつつ初見クリア余裕を確保）
- *   - 100m 歩行杭抜き時の自爆落下防止用 遅延崩落時間定数（RIVET_HOLE_DELAY_SEC = 0.35）を追加
- *   - ハイパー電池の残り時間切れ際予告定数（POWER_UP_WARN_SEC = 2.0）を追加
+ *   - 空中浮遊ハイパー電池の SSOT 定数（FLOATING_BATTERY_Y_OFFSET = 1.10 / FLOATING_BATTERY_PICKUP_RY = 0.60 / FLOATING_BATTERY_BOB_AMP = 0.08）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -35,14 +33,17 @@ export const STAGE_WIDTH_HALF = 5.2;
 /** 最上階バルコニー基準高さ */
 export const STAGE_TOP_Y = 14.85;
 
+/** ステージ鉄骨ビームの厚み（天井下面判定と3Dデッキ厚みの単一基準値） */
+export const STAGE_BEAM_THICKNESS = 0.28;
+
 /** カメラフレーミング目標横幅（左右支柱含む） */
 export const CAMERA_DESIRED_WIDTH = 11.6;
 
 /** カメラフレーミング目標縦幅（土台〜最上階ヒロイン頭上） */
-export const CAMERA_DESIRED_HEIGHT = 16.8;
+export const CAMERA_DESIRED_HEIGHT = 17.6;
 
 /** タワー中央基準Y座標 */
-export const CAMERA_TOWER_CENTER_Y = 7.45;
+export const CAMERA_TOWER_CENTER_Y = 7.85;
 
 /** 透視カメラ垂直視野角（度） */
 export const CAMERA_FOV = 44;
@@ -73,14 +74,17 @@ export const PLAYER_MAX_SPEED = 4.7;
 export const PLAYER_POWER_SPEED = 5.6;
 export const PLAYER_LADDER_SPEED = 3.9;
 
-/** ジャンプ初速（最高点 = 8.9^2 / (2 * 21.5) ≈ 1.84 < 落下閾値 2.30 < 最小層間 2.45） */
-export const PLAYER_JUMP_VY = 8.9;
-export const PLAYER_LADDER_JUMP_VY = 7.8;
-export const PLAYER_STOMP_VY = 9.2;
+/** ジャンプ初速（最高点 = 6.3^2 / (2 * 18.0) ≈ 1.10 < 落下閾値 2.30 < 最小層間 2.34） */
+export const PLAYER_JUMP_VY = 6.3;
+export const PLAYER_LADDER_JUMP_VY = 5.8;
+export const PLAYER_STOMP_VY = 7.0;
 
-export const PLAYER_GRAVITY_NORMAL = 21.5;
-export const PLAYER_GRAVITY_SHORT_HOP = 34.0;
+export const PLAYER_GRAVITY_NORMAL = 18.0;
+export const PLAYER_GRAVITY_SHORT_HOP = 30.0;
 export const PLAYER_MAX_FALL_VY = -14.0;
+
+/** プレイヤー頭頂高さ（天井ヘッドバンプ判定用・WalkJump視覚補正と一致） */
+export const PLAYER_HEAD_HEIGHT = 1.13;
 
 /** 1ダメージ＋直前安全床復帰となる高所落下距離閾値 */
 export const PLAYER_FALL_DAMAGE_THRESHOLD = 2.30;
@@ -101,6 +105,11 @@ export const POWER_UP_WARN_SEC = 2.0;
 
 /** A案：ハイパー電池中もジャンプ・はしご昇降を許可 */
 export const POWER_UP_ALLOW_JUMP_AND_LADDER = true;
+
+/** 空中浮遊ハイパー電池の床面からの基準高さ・縦取得半径・浮遊ボビング幅（SSOT） */
+export const FLOATING_BATTERY_Y_OFFSET = 1.10;
+export const FLOATING_BATTERY_PICKUP_RY = 0.60;
+export const FLOATING_BATTERY_BOB_AMP = 0.08;
 
 /* ============================================================================
  * 5. 余韻（Afterglow）・ステージ遷移・タイマー演出定数

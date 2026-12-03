@@ -1,9 +1,10 @@
 /**
  * stages.js
- * @version v1.1 (Retractable Ladder Visual-Physics Alignment & Delayed Rivet Hole Flag - Phase 2)
+ * @version v1.3 (Floating Hyper Battery Placement & Crate Normalization - Phase 2)
  * @changes
- *   - 50m 電動伸縮はしごの視覚・物理一致（2段構造下限 54%）に合わせ、getLadderCurrentTopY() の下限係数を 0.35 から 0.54 へ統一
- *   - 100m 歩行杭抜き時の遅延崩落対応として、isPointOverPulledRivetHole() に穴開放フラグ判定（r.holeOpen !== false）を追加
+ *   - constants.js から FLOATING_BATTERY_Y_OFFSET をインポートし、finalizeStageDef() にて各ステージの空中ハイパー電池配列（batteries）の基準高さ y = getFloorY(fl, x) + FLOATING_BATTERY_Y_OFFSET を事前算出して凍結するよう追加
+ *   - 全4ステージの既存木箱（crates）は配置・数を維持したまま hasBattery: false へ統一
+ *   - 全4ステージへ非干渉・主導線配置の空中ハイパー電池（batteries：各2個・計8箇所）を追加（25m: 2F x=+2.80 / 5F x=-1.60、50m: 2F x=+1.25 / 4F x=+1.60、75m: L2 x=-3.40 / 5F x=+3.45、100m: 2F x=-3.00 / 5F x=+1.65）
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -11,6 +12,7 @@
 import {
   STAGE_WIDTH_HALF,
   STAGE_TOP_Y,
+  FLOATING_BATTERY_Y_OFFSET,
   clamp,
   lerp,
   safeFinite
@@ -60,7 +62,7 @@ export function getFloorSlopeDir(floor) {
  * ========================================================================== */
 
 /**
- * ステージ定義内のはしご・杭・敵・木箱・コイン・オイル炉に基準 Y 座標を事前付与して凍結する
+ * ステージ定義内のはしご・杭・敵・木箱・コイン・空中電池・オイル炉に基準 Y 座標を事前付与して凍結する
  * @param {object} raw
  * @returns {object}
  */
@@ -99,6 +101,14 @@ function finalizeStageDef(raw) {
     });
   });
 
+  const batteries = (raw.batteries || []).map((bt) => {
+    const fl = floors[bt.floorIdx] || floors[0];
+    return Object.freeze({
+      ...bt,
+      y: getFloorY(fl, bt.x) + FLOATING_BATTERY_Y_OFFSET
+    });
+  });
+
   const elevators = (raw.elevators || []).map((el) => Object.freeze({ ...el }));
 
   const enemies = (raw.enemies || []).map((en) => Object.freeze({ ...en }));
@@ -130,6 +140,7 @@ function finalizeStageDef(raw) {
     ladders: Object.freeze(ladders),
     rivets: Object.freeze(rivets),
     furnaces: Object.freeze(furnaces),
+    batteries: Object.freeze(batteries),
     elevators: Object.freeze(elevators),
     enemies: Object.freeze(enemies),
     crates: Object.freeze(crates),
@@ -160,19 +171,19 @@ const STAGE_25M = finalizeStageDef({
   pillarColor: 0x334155,
   floors: [
     // 1F: 左低→右高（階段付）、左端にオイル炉＆スタート地点
-    { id: 0, label: 'floor_1f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 0.00, yRight: 0.55, color: 0xe11d48, hasSteps: true },
+    { id: 0, label: 'floor_1f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 0.00, yRight: 0.30, color: 0xe11d48, hasSteps: true },
     // 2F: 左高→右低（タルは左→右へ転がる）
-    { id: 1, label: 'floor_2f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 3.05, yRight: 2.45, color: 0xf43f5e, hasSteps: false },
+    { id: 1, label: 'floor_2f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 2.94, yRight: 2.64, color: 0xf43f5e, hasSteps: false },
     // 3F: 左低→右高（階段付、タルは右→左へ転がる）
-    { id: 2, label: 'floor_3f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 4.95, yRight: 5.55, color: 0xe11d48, hasSteps: true },
+    { id: 2, label: 'floor_3f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 5.28, yRight: 5.58, color: 0xe11d48, hasSteps: true },
     // 4F: 左高→右低
-    { id: 3, label: 'floor_4f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 8.05, yRight: 7.45, color: 0xf43f5e, hasSteps: false },
+    { id: 3, label: 'floor_4f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 8.22, yRight: 7.92, color: 0xf43f5e, hasSteps: false },
     // 5F: 左低→右高（階段付）
-    { id: 4, label: 'floor_5f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 9.95, yRight: 10.55, color: 0xe11d48, hasSteps: true },
+    { id: 4, label: 'floor_5f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 10.56, yRight: 10.86, color: 0xe11d48, hasSteps: true },
     // 6F: 左フラット（ボス＆タル山）＋右緩斜
-    { id: 5, label: 'floor_6f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 12.60, yRight: 12.25, flatUntilX: -1.4, color: 0xf43f5e, hasSteps: false },
+    { id: 5, label: 'floor_6f', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 13.30, yRight: 13.20, flatUntilX: -1.4, color: 0xf43f5e, hasSteps: false },
     // 7F: 最上階フラットバルコニー（ヒロイン）
-    { id: 6, label: 'floor_7f_goal', xMin: -1.2, xMax: 2.6, yLeft: STAGE_TOP_Y, yRight: STAGE_TOP_Y, color: 0xfbbf24, hasSteps: false }
+    { id: 6, label: 'floor_7f_goal', xMin: -1.2, xMax: 2.6, yLeft: 15.65, yRight: 15.65, color: 0xfbbf24, hasSteps: false }
   ],
   ladders: [
     { x:  4.0, fromFloor: 0, toFloor: 1 }, // 1F→2F メイン右はしご
@@ -225,9 +236,13 @@ const STAGE_25M = finalizeStageDef({
   ],
   crates: [
     { floorIdx: 0, x: -1.4, hasBattery: false },
-    { floorIdx: 1, x: -2.4, hasBattery: true  },
+    { floorIdx: 1, x: -2.4, hasBattery: false },
     { floorIdx: 3, x:  2.4, hasBattery: false },
-    { floorIdx: 4, x:  0.6, hasBattery: true  }
+    { floorIdx: 4, x:  0.6, hasBattery: false }
+  ],
+  batteries: [
+    { floorIdx: 1, x:  2.80 },
+    { floorIdx: 4, x: -1.60 }
   ],
   coins: [
     { floorIdx: 0, x:  0.5 },
@@ -320,9 +335,13 @@ const STAGE_50M = finalizeStageDef({
   ],
   crates: [
     { floorIdx: 0, x:  0.0, hasBattery: false },
-    { floorIdx: 2, x: -1.6, hasBattery: true  },
+    { floorIdx: 2, x: -1.6, hasBattery: false },
     { floorIdx: 2, x:  1.6, hasBattery: false },
-    { floorIdx: 3, x:  0.0, hasBattery: true  }
+    { floorIdx: 3, x:  0.0, hasBattery: false }
+  ],
+  batteries: [
+    { floorIdx: 1, x: 1.25 },
+    { floorIdx: 3, x: 1.60 }
   ],
   coins: [
     { floorIdx: 0, x: -1.8 },
@@ -367,7 +386,7 @@ const STAGE_75M = finalizeStageDef({
     // id 8: 右島4
     { id: 8,  label: 'right_island_4',  xMin: 2.85, xMax: STAGE_WIDTH_HALF, yLeft: 9.50, yRight: 9.50, color: 0x059669, hasSteps: false },
     // id 9: 5F バウンドジャッキ回廊（左ボス→右へ跳ね飛ぶ）
-    { id: 9,  label: 'floor_5f_jacks',  xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 12.15, yRight: 12.55, color: 0x14b8a6, hasSteps: true },
+    { id: 9,  label: 'floor_5f_jacks',  xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 12.15, yRight: 12.35, color: 0x14b8a6, hasSteps: true },
     // id 10: 6F ゴールバルコニー
     { id: 10, label: 'floor_6f_goal',   xMin: 0.4, xMax: 4.4, yLeft: STAGE_TOP_Y, yRight: STAGE_TOP_Y, color: 0xfbbf24, hasSteps: false }
   ],
@@ -426,9 +445,13 @@ const STAGE_75M = finalizeStageDef({
     { floorIdx: 7, x:  4.0, type: 'spiky',  speed: 1.15, dir: -1 }
   ],
   crates: [
-    { floorIdx: 3, x: 0.0, hasBattery: true  },
+    { floorIdx: 3, x: 0.0, hasBattery: false },
     { floorIdx: 6, x: 4.2, hasBattery: false },
-    { floorIdx: 9, x: 2.5, hasBattery: true  }
+    { floorIdx: 9, x: 2.5, hasBattery: false }
+  ],
+  batteries: [
+    { floorIdx: 1, x: -3.40 },
+    { floorIdx: 9, x:  3.45 }
   ],
   coins: [
     { floorIdx: 1, x: -4.6 },
@@ -539,8 +562,12 @@ const STAGE_100M = finalizeStageDef({
     { floorIdx: 2, x: 0.0, type: 'spiky',  speed: 1.35, dir:  1 }
   ],
   crates: [
-    { floorIdx: 1, x: 0.0, hasBattery: true },
-    { floorIdx: 3, x: 0.0, hasBattery: true }
+    { floorIdx: 1, x: 0.0, hasBattery: false },
+    { floorIdx: 3, x: 0.0, hasBattery: false }
+  ],
+  batteries: [
+    { floorIdx: 1, x: -3.00 },
+    { floorIdx: 4, x:  1.65 }
   ],
   coins: [
     { floorIdx: 0, x:  0.0 },

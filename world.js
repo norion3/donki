@@ -1,12 +1,8 @@
 /**
  * world.js
- * @version v1.3 (Context Restore Rebuild, 50m Retractable Ladder Match, 100m Rivet Delay Plug, Static InstancedMesh & Shadow Texel Snap - Phase 5)
+ * @version v1.5 (Floating Hyper Battery Initial Spawn - Phase 3)
  * @changes
- *   - WebGL コンテキストロスト復帰用 rebuildStageAfterContextRestore() を実装し、論理配列を保持したまま生存中エンティティのメッシュ再生成・100m 抜済み杭プラグ非表示化・75m 乗車中エレベーター再紐付け・25m 手持ちタルリセットを行うことで幽霊エンティティ＆二重生成バグを解消
- *   - 50m 電動伸縮はしごの 2 段構造を lowerH = h * 0.52 / upperH = h * 0.54（maxSlideY = h - upperH）へ調整し、stages.js の物理下限 0.54 と視覚・物理を完全一致
- *   - 100m 杭抜き時の 0.35秒 遅延崩落に対応するプラグ点滅・ガタつき演出（updateStageVisuals 内）および開放用 openRivetHoleVisual() を追加
- *   - 静的フロアの斜めトラス飾り・階段ステップ・固定はしご横木を InstancedMesh 化（100m 崩落対象フロアおよび 50m 伸縮はしご可動部は除外、frustumCulled = false 設定）しドローコール負荷を削減
- *   - updateShadowCameraFollow() にシャドウマップ解像度基準のテクセルスナップ丸めを追加し、移動中の影輪郭の微細震えを防止
+ *   - populateStageEntities() にて stageDef.batteries に定義された空中ハイパー電池を初期スポーン（spawnPickupEntity('battery', bt.x, bt.y)）する処理を追加
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -16,6 +12,7 @@ import {
   CAMERA_FOV,
   MAX_DPR,
   STAGE_WIDTH_HALF,
+  STAGE_BEAM_THICKNESS,
   getLoopDifficulty,
   safeFinite,
   clamp,
@@ -604,9 +601,10 @@ function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConve
   const angle = Math.atan2(dy, dx);
   const cx = (x0 + x1) * 0.5;
   const cy = (y0 + y1) * 0.5;
+  const halfBeam = STAGE_BEAM_THICKNESS * 0.5;
 
   const beamGroup = new THREE.Group();
-  beamGroup.position.set(cx, cy - 0.17, 0);
+  beamGroup.position.set(cx, cy - halfBeam, 0);
   beamGroup.rotation.z = angle;
 
   const beamMat = getSharedStandardMat(`beam_${colorHex}`, {
@@ -622,14 +620,14 @@ function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConve
   });
 
   // メイン鉄骨デッキ
-  const deck = new THREE.Mesh(getSharedBoxGeo(len, 0.34, 1.78), beamMat);
+  const deck = new THREE.Mesh(getSharedBoxGeo(len, STAGE_BEAM_THICKNESS, 1.78), beamMat);
   deck.castShadow = true;
   deck.receiveShadow = true;
   beamGroup.add(deck);
 
   // 上部エッジの明るい視認ライン
   const topStrip = new THREE.Mesh(getSharedBoxGeo(len, 0.055, 1.84), trimMat);
-  topStrip.position.y = 0.155;
+  topStrip.position.y = halfBeam - 0.015;
   beamGroup.add(topStrip);
 
   // 前面の斜めトラス飾り（静的フロアは InstancedMesh 収集、動的崩落／プラグ区間は個別子メッシュ）
@@ -640,12 +638,12 @@ function buildBeamSegment(parent, x0, x1, y0, y1, colorHex, isGoalFloor, isConve
     for (let s = 0; s < segCount; s++) {
       const sx = -len * 0.5 + (s + 0.5) * (len / segCount);
       const wx = cx + sx * cosA;
-      const wy = (cy - 0.17) + sx * sinA;
+      const wy = (cy - halfBeam) + sx * sinA;
       const rz = angle + (s % 2 === 0 ? 0.55 : -0.55);
       staticStrutCollector.push(wx, wy, 0.90, rz);
     }
   } else {
-    const strutGeo = getSharedBoxGeo(0.095, 0.30, 0.095);
+    const strutGeo = getSharedBoxGeo(0.095, 0.24, 0.095);
     const strutMat = getSharedStandardMat('beam_strut_dark', { color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
     for (let s = 0; s < segCount; s++) {
       const sx = -len * 0.5 + (s + 0.5) * (len / segCount);
@@ -1049,8 +1047,8 @@ export function buildStageWorld(stageDef) {
     world3D.stageGroup.add(base);
   }
 
-  // 2) 左右メインタワー支柱（高層 Y=16.0 まで貫通）
-  const pillarGeo = getSharedBoxGeo(0.42, 16.6, 0.42);
+  // 2) 左右メインタワー支柱（高層 Y=16.7 まで貫通・25m最上階15.65対応）
+  const pillarGeo = getSharedBoxGeo(0.42, 17.2, 0.42);
   const pillarMat = getSharedStandardMat(`pillar_${stageDef.pillarColor || 0x334155}`, {
     color: stageDef.pillarColor || 0x334155,
     metalness: 0.6,
@@ -1060,7 +1058,7 @@ export function buildStageWorld(stageDef) {
   [-pillarX, pillarX].forEach((px) => {
     [-0.90, 0.90].forEach((pz) => {
       const p = new THREE.Mesh(pillarGeo, pillarMat);
-      p.position.set(px, 7.8, pz);
+      p.position.set(px, 8.1, pz);
       p.castShadow = true;
       p.receiveShadow = true;
       world3D.stageGroup.add(p);
@@ -1119,7 +1117,7 @@ export function buildStageWorld(stageDef) {
   // 3b) 静的トラス InstancedMesh 一括生成（frustumCulled = false）
   if (staticStrutTransforms.length > 0) {
     const strutCount = staticStrutTransforms.length / 4;
-    const strutGeo = getSharedBoxGeo(0.095, 0.30, 0.095);
+    const strutGeo = getSharedBoxGeo(0.095, 0.24, 0.095);
     const strutMat = getSharedStandardMat('beam_strut_dark', { color: 0x0f172a, metalness: 0.6, roughness: 0.4 });
     const strutInst = new THREE.InstancedMesh(strutGeo, strutMat, strutCount);
     strutInst.frustumCulled = false;
@@ -1687,7 +1685,7 @@ export function spawnPickupEntity(kind, x, y) {
 }
 
 /**
- * ステージ定義に従い、初期配置の敵・木箱・コイン・杭・初期火の玉を一括生成
+ * ステージ定義に従い、初期配置の敵・木箱・コイン・空中ハイパー電池・杭・初期火の玉を一括生成
  * @param {object} stageDef
  * @param {number} fireballSpeedMul
  */
@@ -1704,6 +1702,12 @@ export function populateStageEntities(stageDef, fireballSpeedMul = 1.0) {
     const co = stageDef.coins[i];
     const fl = stageDef.floors[co.floorIdx] || stageDef.floors[0];
     spawnPickupEntity('coin', co.x, getFloorY(fl, co.x));
+  }
+  if (Array.isArray(stageDef.batteries)) {
+    for (let i = 0; i < stageDef.batteries.length; i++) {
+      const bt = stageDef.batteries[i];
+      spawnPickupEntity('battery', bt.x, bt.y);
+    }
   }
   for (let i = 0; i < stageDef.rivets.length; i++) {
     spawnRivetEntity(stageDef.rivets[i]);

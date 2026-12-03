@@ -1,9 +1,9 @@
 /**
  * entity.js
- * @version v1.3 (Fireball Flickering Flame Animation & Ember Particles - Phase 2)
+ * @version v1.4 (Floating Hyper Battery Bobbing & Jump Pickup Hitbox Alignment - Phase 4)
  * @changes
- *   - updateFireballs() の単純回転（fireball-outer）を廃止し、秒ベースの複数周波数合成による非周期メラメラ伸縮（fireball-flame-main：体積保存横スケール付）、進行方向への後ろなびき、3枚サブ炎舌（fireball-tongue-0〜2）の位相ずらし交互揺らぎへ更新
- *   - 各火の玉ボットから 0.28 秒間隔で既存パーティクルプール（spawnParticles）経由の軽量火の粉を1粒放出する演出を追加
+ *   - constants.js から FLOATING_BATTERY_PICKUP_RY・FLOATING_BATTERY_BOB_AMP をインポート
+ *   - updateCratesAndPickups() にて kind === 'battery' の浮遊ボビング幅を FLOATING_BATTERY_BOB_AMP (0.08) へ統一し、ジャンプ取得用の当たり判定を論理 pk.y 基準（横 0.65 / 縦 FLOATING_BATTERY_PICKUP_RY = 0.60）へ整合調整（歩行誤取得 0%・最短ショートホップ〜走りジャンプ 100% 取得を保証）
  *
  * Tier 3 業務モジュール：全4ステージのギミック・ボス・敵・アイテム・制限時間の統合更新
  */
@@ -11,6 +11,8 @@
 import {
   PLAYER_STOMP_VY,
   POWER_UP_DURATION,
+  FLOATING_BATTERY_PICKUP_RY,
+  FLOATING_BATTERY_BOB_AMP,
   SCORE_VALUES,
   BONUS_TIMER_STEP,
   BONUS_TIMER_INTERVAL_SEC,
@@ -1400,12 +1402,16 @@ function updateCratesAndPickups(dt, punchBox) {
       continue;
     }
 
+    const isBattery = pk.kind === 'battery';
     if (pk.mesh) {
       pk.mesh.rotation.y += dt * 3.2;
-      pk.mesh.position.y = pk.y + Math.sin(t * 4.5 + pk.x) * 0.10;
+      const bobAmp = isBattery ? FLOATING_BATTERY_BOB_AMP : 0.10;
+      pk.mesh.position.y = pk.y + Math.sin(t * 4.5 + pk.x) * bobAmp;
     }
 
-    if (Math.abs(player.x - pk.x) < 0.72 && Math.abs(player.y - pk.y) < 0.88) {
+    const pickupRx = isBattery ? 0.65 : 0.72;
+    const pickupRy = isBattery ? FLOATING_BATTERY_PICKUP_RY : 0.88;
+    if (Math.abs(player.x - pk.x) < pickupRx && Math.abs(player.y - pk.y) < pickupRy) {
       const kind = pk.kind;
       const px = pk.x;
       const py = pk.y;
