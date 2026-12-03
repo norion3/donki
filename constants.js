@@ -1,8 +1,10 @@
 /**
  * constants.js
- * @version v1.6 (Floating Hyper Battery SSOT Constants - Phase 1)
+ * @version v1.7 (Timeout Refill 1500, 100m Reunion Afterglow & Loop Difficulty Scaling - Phase 1)
  * @changes
- *   - 空中浮遊ハイパー電池の SSOT 定数（FLOATING_BATTERY_Y_OFFSET = 1.10 / FLOATING_BATTERY_PICKUP_RY = 0.60 / FLOATING_BATTERY_BOB_AMP = 0.08）を追加
+ *   - タイムアウト時再充填値（BONUS_TIMER_REFILL）を 500 から 1500 へ更新
+ *   - 100m ボス大墜落〜6F 自動合流クリア演出に合わせて AFTERGLOW_RIVET_COLLAPSE_MS を 2500 から 4150 へ更新
+ *   - LOOP_DIFFICULTY（1〜5周目）へ周回別4項目（bonusIntervalSec / bossThrowTempo / enemySpeedMul / canIntervalMul）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -121,8 +123,8 @@ export const AFTERGLOW_GAMEOVER_MS = 2200;
 /** 通常ステージクリア後のダンス演出時間（ms） */
 export const AFTERGLOW_CLEAR_MS = 1900;
 
-/** 100m 杭8本抜き後のボス大墜落〜周回クリア演出時間（ms） */
-export const AFTERGLOW_RIVET_COLLAPSE_MS = 2500;
+/** 100m 杭8本抜き後のボス大墜落〜6F自動合流〜周回クリア演出時間（ms） */
+export const AFTERGLOW_RIVET_COLLAPSE_MS = 4150;
 
 /** 100m 杭抜き時にボルト消失から床穴開放までの遅延崩落時間（秒） */
 export const RIVET_HOLE_DELAY_SEC = 0.35;
@@ -165,10 +167,10 @@ export const SCORE_VALUES = Object.freeze({
   LOOP_CLEAR_LOOP_STEP: 500
 });
 
-/** ボーナス制限時間（100ポイント単位で1.7秒ごとに減少、0でタイムアウト1ダメージ＋500再充填） */
+/** ボーナス制限時間（100ポイント単位で周回別間隔ごとに減少、0でタイムアウト1ダメージ＋1500再充填） */
 export const BONUS_TIMER_STEP = 100;
 export const BONUS_TIMER_INTERVAL_SEC = 1.7;
-export const BONUS_TIMER_REFILL = 500;
+export const BONUS_TIMER_REFILL = 1500;
 
 /** 無限湧きオブジェクト（タル・缶・ジャッキ・火の玉）の1ステージ得点上限個数 */
 export const STAGE_SPAWNED_SCORE_CAP = 15;
@@ -223,7 +225,11 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.00,
     jackInterval: 2.35,
     jackSpeedMul: 1.00,
-    bonusCap: 4000
+    bonusCap: 4000,
+    bonusIntervalSec: 1.70,
+    bossThrowTempo: 1.00,
+    enemySpeedMul: 1.00,
+    canIntervalMul: 1.00
   }),
   Object.freeze({
     loop: 2,
@@ -236,7 +242,11 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.15,
     jackInterval: 2.00,
     jackSpeedMul: 1.12,
-    bonusCap: 4500
+    bonusCap: 4500,
+    bonusIntervalSec: 1.55,
+    bossThrowTempo: 1.08,
+    enemySpeedMul: 1.06,
+    canIntervalMul: 0.94
   }),
   Object.freeze({
     loop: 3,
@@ -249,7 +259,11 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.28,
     jackInterval: 1.72,
     jackSpeedMul: 1.24,
-    bonusCap: 5000
+    bonusCap: 5000,
+    bonusIntervalSec: 1.42,
+    bossThrowTempo: 1.16,
+    enemySpeedMul: 1.12,
+    canIntervalMul: 0.88
   }),
   Object.freeze({
     loop: 4,
@@ -262,7 +276,11 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.38,
     jackInterval: 1.50,
     jackSpeedMul: 1.35,
-    bonusCap: 5000
+    bonusCap: 5000,
+    bonusIntervalSec: 1.32,
+    bossThrowTempo: 1.24,
+    enemySpeedMul: 1.18,
+    canIntervalMul: 0.83
   }),
   Object.freeze({
     loop: 5,
@@ -275,7 +293,11 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.48,
     jackInterval: 1.30,
     jackSpeedMul: 1.46,
-    bonusCap: 5000
+    bonusCap: 5000,
+    bonusIntervalSec: 1.22,
+    bossThrowTempo: 1.32,
+    enemySpeedMul: 1.24,
+    canIntervalMul: 0.78
   })
 ]);
 

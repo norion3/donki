@@ -1,21 +1,19 @@
 /**
  * camera.js
- * @version v1.0 (High-Rise Golden-Ratio Camera & Zero-Alloc Projection - Phase 7)
+ * @version v1.1 (Device-Agnostic 3D Perspective Iterative Solver & 100m 2-Stage Collapse Camera - Phase 3)
  * @changes
- *   - 高層タワー寸法（幅11.6 / 高さ16.8 / 中心Y=7.45）と実プレイ領域から最適カメラ距離・注視点Yを自動算出する getCameraFraming() を実装
- *   - 30Hz / 60Hz / 120Hz ProMotion 環境で完全に同一の追従速度を保つ指数補間（1 - exp(-k * dt)）ベースのカメラワークを実装
- *   - 通常追従・画面シェイク・ステージクリアズーム・100m 全杭抜きボス大墜落フォーカスズーム・ゲームオーバーズームを実装
- *   - ステージ切替・リトライ時のカメラ即時スナップ resetCameraToStage() を実装
- *   - 事前確保 Vector3 と出力バッファ再利用によるゼロアロケーション 3D→2D 画面座標投影 projectWorldToScreen() を実装
+ *   - 画面実測サイズ（viewportState.w, h）および実測UI占有帯（viewportState.topOccPx, botOccPx）と現在ステージの heroine.y から、3DパーツのZ奥行き張り出しを含めて実3D透視投影を5回反復収束する完全機種非依存ソルバーへ getCameraFraming() を刷新
+ *   - 通常プレイおよびスナップ時のプレイヤー縦追従（follow）を、残余上下マージンの安全範囲内（maxFollowWorld）へ自動クランプし、全画面サイズ・全ステージでヒロイン頭部のHUD被りと1F下面の見切れを防止
+ *   - 100m rivet_collapse フェーズのカメラ演出を2段階化（0.00〜1.65秒：1Fボス大墜落を見せる全体引き → 1.65秒以降：6Fヒロイン合流地点へ滑らかにクローズアップズーム）
  *
  * Tier 2 機構モジュール：縦横自動フィットカメラワーク・演出ズーム制御・3D→2D投影ユーティリティ
  */
 
 import {
-  CAMERA_DESIRED_WIDTH,
-  CAMERA_DESIRED_HEIGHT,
   CAMERA_TOWER_CENTER_Y,
   CAMERA_FOV,
+  STAGE_TOP_Y,
+  AFTERGLOW_RIVET_COLLAPSE_MS,
   clamp,
   safeFinite
 } from './constants.js?v=1';
@@ -23,7 +21,6 @@ import {
 import {
   gameState,
   player,
-  bossCtrl,
   stageRuntime,
   viewportState
 } from './world_state.js?v=1';
@@ -35,6 +32,25 @@ import { world3D } from './world.js?v=1';
  * 1. カメラ内部ステート ＆ 事前確保ワークバッファ（GCスパイク根絶）
  * ========================================================================== */
 
+/** 通常プレイ時のカメラ見下ろし縦オフセット（3D透視ソルバーと厳密一致） */
+const CAM_Y_OFFSET = 0.90;
+
+/** ステージ3D境界の物理基準値（Z奥行き張り出し込み） */
+const STAGE_HEAD_EXTRA_Y = 1.22; // ヒロイン頭頂(1.12) + 安全余白(0.10)
+const STAGE_TOP_FRONT_Z = 0.35;  // ヒロイン前面Z
+const STAGE_BOTTOM_Y = -0.55;    // 1F鉄骨下面 + 土台縁
+const STAGE_BOTTOM_FRONT_Z = 1.00;
+const STAGE_HALF_WIDTH_X = 5.68; // 左右支柱外縁
+const STAGE_SIDE_FRONT_Z = 1.11;
+
+/** 実測可視バンド内の基本余白（CSS px） */
+const PLAYABLE_PAD_TOP_PX = 10;
+const PLAYABLE_PAD_BOT_PX = 8;
+const PLAYABLE_PAD_SIDE_PX = 4;
+
+/** 100m 崩落時の全体引き→6Fズーム切替時刻（秒） */
+const COLLAPSE_ZOOM_START_SEC = 1.65;
+
 const camState = {
   currentY: CAMERA_TOWER_CENTER_Y,
   lookX: 0,
@@ -44,9 +60,21 @@ const camState = {
 
 /** getCameraFraming() 用再利用出力オブジェクト（毎フレーム生成ゼロ） */
 const framingResult = {
-  baseZ: 30.5,
+  baseZ: 33.0,
   idealCenterY: CAMERA_TOWER_CENTER_Y,
+  stageMidY: CAMERA_TOWER_CENTER_Y,
+  maxFollowWorld: 0,
   aspect: 390 / 844
+};
+
+/** フレーミング計算キャッシュ（入力同一時は反復計算スキップ） */
+const framingCache = {
+  vw: -1,
+  vh: -1,
+  topOcc: -1,
+  botOcc: -1,
+  goalY: -1,
+  fovDeg: -1
 };
 
 /** projectWorldToScreen() 用事前確保 Vector3 ＆ 出力バッファ */
@@ -64,14 +92,47 @@ function expSmoothFactor(rate, dt) {
   return 1 - Math.exp(-Math.max(0.01, rate) * safeDt);
 }
 
+/**
+ * 実3D透視カメラ（目位置 (0, camY + camYOff, camZ)、注視点 (0, camY, 0)）における
+ * 任意3D点 (0, wy, wz) の NDC Y 座標をゼロアロケーションで算出
+ */
+function projectPointNdcY(wy, wz, camY, camZ, camYOff, tanHalfFov) {
+  const fLen = Math.hypot(camYOff, camZ);
+  const fy = -camYOff / fLen;
+  const fz = -camZ / fLen;
+  const uy = -fz;
+  const uz = fy;
+
+  const dy = wy - (camY + camYOff);
+  const dz = wz - camZ;
+  const depth = Math.max(0.1, dy * fy + dz * fz);
+  const camSpaceY = dy * uy + dz * uz;
+  return camSpaceY / (depth * tanHalfFov);
+}
+
+/**
+ * 実3D透視カメラにおける任意3D点 (wx, wy, wz) の NDC X 座標をゼロアロケーションで算出
+ */
+function projectPointNdcX(wx, wy, wz, camY, camZ, camYOff, tanHalfFov, aspect) {
+  const fLen = Math.hypot(camYOff, camZ);
+  const fy = -camYOff / fLen;
+  const fz = -camZ / fLen;
+
+  const dy = wy - (camY + camYOff);
+  const dz = wz - camZ;
+  const depth = Math.max(0.1, dy * fy + dz * fz);
+  return wx / (depth * tanHalfFov * aspect);
+}
+
 /* ============================================================================
- * 2. 高層タワー黄金比フレーミング計算（iPhone SE〜Pro Max 全画面自動最適化）
+ * 2. 完全機種非依存・実3D透視投影5回反復フレーミング計算
  * ========================================================================== */
 
 /**
- * 画面サイズ・上部セーフエリア＋極薄HUD・下部操作デッキ占有高から、
- * タワー横幅(11.6)と高さ(16.8)がプレイ領域へジャストフィットするカメラ距離と注視点Yを算出
- * @returns {{baseZ: number, idealCenterY: number, aspect: number}}
+ * 実測画面サイズ・上部HUD下端（topOccPx）・下部操作部上端（botOccPx）および
+ * 現在ステージのヒロイン高さ（heroine.y）から、3D奥行き張り出しを含めて
+ * タワー全体が可視領域へぴったり収まるカメラ距離・注視点Y・安全追従幅を算出
+ * @returns {{baseZ: number, idealCenterY: number, stageMidY: number, maxFollowWorld: number, aspect: number}}
  */
 export function getCameraFraming() {
   const vw = Math.max(1, safeFinite(viewportState.w, 390));
@@ -79,30 +140,95 @@ export function getCameraFraming() {
   const aspect = clamp(vw / vh, 0.28, 3.0);
 
   const fovDeg = world3D.camera ? safeFinite(world3D.camera.fov, CAMERA_FOV) : CAMERA_FOV;
+
+  // 実測UI占有帯（dom_ui.js v1.5 の topOccPx / botOccPx を優先参照し、未定義時は既存値へ安全フォールバック）
+  const fallbackTop = safeFinite(viewportState.safeTopPx, 52) + safeFinite(viewportState.topHudH, 30);
+  const fallbackBot = safeFinite(viewportState.bottomDeckH, 136);
+  const topOcc = clamp(
+    Number.isFinite(viewportState.topOccPx) ? viewportState.topOccPx : fallbackTop,
+    0,
+    vh * 0.42
+  );
+  const botOcc = clamp(
+    Number.isFinite(viewportState.botOccPx) ? viewportState.botOccPx : fallbackBot,
+    0,
+    vh * 0.42
+  );
+
+  const def = stageRuntime.stageDef;
+  const goalY = (def && def.heroine && Number.isFinite(def.heroine.y))
+    ? def.heroine.y
+    : STAGE_TOP_Y;
+
+  if (
+    framingCache.vw === vw &&
+    framingCache.vh === vh &&
+    framingCache.topOcc === topOcc &&
+    framingCache.botOcc === botOcc &&
+    framingCache.goalY === goalY &&
+    framingCache.fovDeg === fovDeg
+  ) {
+    return framingResult;
+  }
+
+  framingCache.vw = vw;
+  framingCache.vh = vh;
+  framingCache.topOcc = topOcc;
+  framingCache.botOcc = botOcc;
+  framingCache.goalY = goalY;
+  framingCache.fovDeg = fovDeg;
+
   const vFovRad = THREE.MathUtils.degToRad(fovDeg);
   const tanHalfFov = Math.max(0.05, Math.tan(vFovRad * 0.5));
 
-  // 上部占有高（GRAVITYネイティブバー回避 safeTopPx ＋ スコア専用極薄HUD topHudH）
-  const topOccupied = Math.max(0, safeFinite(viewportState.safeTopPx, 52) + safeFinite(viewportState.topHudH, 30));
-  // 下部占有高（SafeBottom 込みの操作デッキ高）
-  const bottomOccupied = Math.max(0, safeFinite(viewportState.bottomDeckH, 136));
+  // 実プレイ可視バンドの目標 NDC 範囲
+  const playableTop = clamp(topOcc + PLAYABLE_PAD_TOP_PX, 0, vh * 0.46);
+  const playableBot = clamp(vh - botOcc - PLAYABLE_PAD_BOT_PX, vh * 0.54, vh);
+  const ndcTopTarget = 1.0 - 2.0 * (playableTop / vh);
+  const ndcBotTarget = 1.0 - 2.0 * (playableBot / vh);
+  const ndcSpanV = Math.max(0.25, ndcTopTarget - ndcBotTarget);
+  const ndcMidV = 0.5 * (ndcTopTarget + ndcBotTarget);
+  const ndcHalfH = Math.max(0.5, 1.0 - 2.0 * (PLAYABLE_PAD_SIDE_PX / vw));
 
-  // 実プレイ領域の高さ割合を算出
-  const playablePxH = Math.max(vh * 0.42, vh - topOccupied - bottomOccupied);
-  const playableRatioH = clamp(playablePxH / vh, 0.42, 0.92);
+  const yTopW = goalY + STAGE_HEAD_EXTRA_Y;
+  const yBotW = STAGE_BOTTOM_Y;
+  const stageMidY = 0.5 * (yTopW + yBotW);
 
-  // タワー横幅と縦幅の両方が画面内に収まるカメラ距離 Z を算出
-  const zForWidth = (CAMERA_DESIRED_WIDTH * 0.5) / (tanHalfFov * aspect);
-  const zForHeight = (CAMERA_DESIRED_HEIGHT / playableRatioH) / (2 * tanHalfFov);
-  const baseZ = clamp(Math.max(zForWidth, zForHeight), 15.0, 56.0);
+  // 初期推定値
+  const zForWidth = (STAGE_HALF_WIDTH_X / (ndcHalfH * tanHalfFov * aspect)) + STAGE_SIDE_FRONT_Z;
+  const zForHeight = ((yTopW - yBotW) / (ndcSpanV * tanHalfFov)) + Math.max(STAGE_TOP_FRONT_Z, STAGE_BOTTOM_FRONT_Z);
+  let camZ = clamp(Math.max(zForWidth, zForHeight), 14.0, 65.0);
+  let camY = stageMidY - ndcMidV * camZ * tanHalfFov;
 
-  // 上下UIの中央にタワー基準中心（Y=7.45）が来るように注視点Yをオフセット補正
-  const worldFullH = 2 * baseZ * tanHalfFov;
-  const shiftFrac = (bottomOccupied - topOccupied) / (2 * vh);
-  const idealCenterY = CAMERA_TOWER_CENTER_Y - shiftFrac * worldFullH;
+  // 実3D透視投影の5回反復収束（Z張り出し・見下ろし角を含め 0.01px 精度で一致）
+  for (let iter = 0; iter < 5; iter++) {
+    const ndcT = projectPointNdcY(yTopW, STAGE_TOP_FRONT_Z, camY, camZ, CAM_Y_OFFSET, tanHalfFov);
+    const ndcB = projectPointNdcY(yBotW, STAGE_BOTTOM_FRONT_Z, camY, camZ, CAM_Y_OFFSET, tanHalfFov);
+    const ndcR = projectPointNdcX(STAGE_HALF_WIDTH_X, stageMidY, STAGE_SIDE_FRONT_Z, camY, camZ, CAM_Y_OFFSET, tanHalfFov, aspect);
 
-  framingResult.baseZ = baseZ;
-  framingResult.idealCenterY = idealCenterY;
+    const curSpanV = Math.max(0.01, ndcT - ndcB);
+    const curMidV = 0.5 * (ndcT + ndcB);
+    const scaleReq = Math.max(curSpanV / ndcSpanV, ndcR / ndcHalfH);
+
+    if (Math.abs(scaleReq - 1.0) > 0.0002) {
+      camZ = clamp(camZ * scaleReq, 14.0, 65.0);
+    }
+    camY += (curMidV - ndcMidV) * (camZ * tanHalfFov);
+  }
+
+  // 残余上下余白から安全な縦追従上限（maxFollowWorld）を算出（HUD被り・下端見切れを物理遮断）
+  const finalNdcT = projectPointNdcY(yTopW, STAGE_TOP_FRONT_Z, camY, camZ, CAM_Y_OFFSET, tanHalfFov);
+  const finalNdcB = projectPointNdcY(yBotW, STAGE_BOTTOM_FRONT_Z, camY, camZ, CAM_Y_OFFSET, tanHalfFov);
+  const syT = (1.0 - finalNdcT) * 0.5 * vh;
+  const syB = (1.0 - finalNdcB) * 0.5 * vh;
+  const sparePx = Math.min(syT - playableTop, playableBot - syB);
+  const worldPerPx = (2.0 * camZ * tanHalfFov) / vh;
+  const maxFollowWorld = Math.max(0, sparePx * worldPerPx * 0.5);
+
+  framingResult.baseZ = camZ;
+  framingResult.idealCenterY = camY;
+  framingResult.stageMidY = stageMidY;
+  framingResult.maxFollowWorld = maxFollowWorld;
   framingResult.aspect = aspect;
   return framingResult;
 }
@@ -118,11 +244,12 @@ export function snapCameraToStage() {
   const camera = world3D.camera;
   if (!camera) return;
 
-  const { baseZ, idealCenterY } = getCameraFraming();
+  const { baseZ, idealCenterY, stageMidY, maxFollowWorld } = getCameraFraming();
   const px = safeFinite(player.x, 0);
   const py = safeFinite(player.y, 0);
 
-  const targetY = idealCenterY + (py - CAMERA_TOWER_CENTER_Y) * 0.09;
+  const followY = clamp((py - stageMidY) * 0.025, -maxFollowWorld, maxFollowWorld);
+  const targetY = idealCenterY + followY;
   const subtleX = px * 0.08;
 
   camState.currentY = targetY;
@@ -130,7 +257,7 @@ export function snapCameraToStage() {
   camState.lookY = targetY;
   camState.lookZ = 0;
 
-  camera.position.set(subtleX, targetY + 1.05, baseZ);
+  camera.position.set(subtleX, targetY + CAM_Y_OFFSET, baseZ);
   camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);
 
   if (world3D.scene && world3D.scene.fog) {
@@ -145,7 +272,7 @@ export function snapCameraToStage() {
 }
 
 /* ============================================================================
- * 4. 毎フレーム カメラ更新（通常・クリア・100mボス大墜落・ゲームオーバー）
+ * 4. 毎フレーム カメラ更新（通常・クリア・100mボス大墜落2段階・ゲームオーバー）
  * ========================================================================== */
 
 /**
@@ -157,7 +284,7 @@ export function updateCamera(dt) {
   if (!camera) return;
 
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
-  const { baseZ, idealCenterY, aspect } = getCameraFraming();
+  const { baseZ, idealCenterY, stageMidY, maxFollowWorld, aspect } = getCameraFraming();
 
   // カメラ距離に応じて霧と描画遠クリップ面を自動最適化
   if (world3D.scene && world3D.scene.fog) {
@@ -206,25 +333,49 @@ export function updateCamera(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // B) 100m 全杭抜き完了・ボス大墜落フォーカスズーム（第2章・設計書v2.1 準拠）
+  // B) 100m 全杭抜き完了・2段階カメラ演出（0〜1.65s 全体引き → 1.65s以降 6Fヒロインへズーム）
   // --------------------------------------------------------------------------
   if (gameState.phase === 'rivet_collapse') {
-    const bx = safeFinite(bossCtrl.x, 0);
-    const by = clamp(safeFinite(bossCtrl.y, 6.0), 0.8, 13.5);
-    const focusZ = clamp(Math.min(baseZ * 0.62, 9.5 / Math.max(0.45, aspect)), 11.5, 22.0);
+    const totalCollapseSec = AFTERGLOW_RIVET_COLLAPSE_MS * 0.001;
+    const elapsedCollapseSec = clamp(
+      totalCollapseSec - safeFinite(gameState.afterglowTimer, 0),
+      0,
+      totalCollapseSec
+    );
 
-    const kPos = expSmoothFactor(4.5, safeDt);
-    const kLook = expSmoothFactor(6.0, safeDt);
+    if (elapsedCollapseSec < COLLAPSE_ZOOM_START_SEC) {
+      // 第1段階（0.00〜1.65秒）：タワー全体引きを維持し、1Fへのボス大墜落と激突を明確に見せる
+      const kWide = expSmoothFactor(4.5, safeDt);
 
-    const desiredX = bx * 0.35;
-    const desiredY = clamp(by + 1.4, 3.2, 13.8);
+      camState.currentY += (idealCenterY - camState.currentY) * kWide;
+      camState.lookX += (0 - camState.lookX) * kWide;
+      camState.lookY = camState.currentY;
+      camState.lookZ += (0 - camState.lookZ) * kWide;
 
-    camera.position.x += (desiredX - camera.position.x) * kPos + shakeX;
-    camera.position.y += (desiredY - camera.position.y) * kPos + shakeY;
-    camera.position.z += (focusZ - camera.position.z) * kPos;
+      camera.position.x += (0 - camera.position.x) * kWide + shakeX;
+      camera.position.y += ((idealCenterY + CAM_Y_OFFSET) - camera.position.y) * kWide + shakeY;
+      camera.position.z += (baseZ - camera.position.z) * kWide;
 
-    camState.lookX += (bx * 0.65 - camState.lookX) * kLook;
-    camState.lookY += ((by + 0.6) - camState.lookY) * kLook;
+      camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);
+      return;
+    }
+
+    // 第2段階（1.65秒以降）：自キャラの6F合流跳躍に合わせてヒロインバルコニーへ滑らかズーム
+    const def = stageRuntime.stageDef;
+    const hr = def && def.heroine ? def.heroine : { x: 0.0, y: 14.70, clearPlayerX: -0.60, clearFriendX: 0.55 };
+    const midX = ((safeFinite(hr.clearPlayerX, hr.x - 0.60) + safeFinite(hr.clearFriendX, hr.x + 0.55)) * 0.5);
+    const clearY = safeFinite(hr.y, 14.70);
+    const clearZ = clamp(3.6 / Math.max(0.45, aspect), 5.2, 8.6);
+
+    const kPos = expSmoothFactor(3.8, safeDt);
+    const kLook = expSmoothFactor(4.4, safeDt);
+
+    camera.position.x += (midX - camera.position.x) * kPos + shakeX;
+    camera.position.y += ((clearY + 1.15) - camera.position.y) * kPos + shakeY;
+    camera.position.z += (clearZ - camera.position.z) * kPos;
+
+    camState.lookX += (midX - camState.lookX) * kLook;
+    camState.lookY += ((clearY + 0.55) - camState.lookY) * kLook;
     camState.lookZ += (0 - camState.lookZ) * kLook;
 
     camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);
@@ -260,11 +411,12 @@ export function updateCamera(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // D) 通常プレイ ／ タイトル待機（高層タワー全層俯瞰＋緩やかなプレイヤー追従）
+  // D) 通常プレイ ／ タイトル待機（高層タワー全層俯瞰＋安全クランプ付プレイヤー追従）
   // --------------------------------------------------------------------------
   const px = safeFinite(player.x, 0);
   const py = safeFinite(player.y, 0);
-  const targetY = idealCenterY + (py - CAMERA_TOWER_CENTER_Y) * 0.09;
+  const followY = clamp((py - stageMidY) * 0.025, -maxFollowWorld, maxFollowWorld);
+  const targetY = idealCenterY + followY;
 
   const kY = expSmoothFactor(5.2, safeDt);
   const kZ = expSmoothFactor(5.5, safeDt);
@@ -277,7 +429,7 @@ export function updateCamera(dt) {
   camState.lookZ = 0;
 
   camera.position.x += (subtleX - camera.position.x) * kY + shakeX;
-  camera.position.y = camState.currentY + 1.05 + shakeY;
+  camera.position.y = camState.currentY + CAM_Y_OFFSET + shakeY;
   camera.position.z += (baseZ - camera.position.z) * kZ;
   camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);
 }

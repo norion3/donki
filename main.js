@@ -1,10 +1,9 @@
 /**
  * main.js
- * @version v1.3 (WebGL Context Restore Rebuild, Pause-Safe Afterglow Timer & 2-Tap Reset Confirm - Phase 10)
+ * @version v1.4 (Remove Stage Start Banner & Instant Dynamic Camera Fit on Stage Switch - Phase 6)
  * @changes
- *   - initWorld() の onContextRestored コールバックを rebuildStageAfterContextRestore() 呼び出しへ変更し、WebGL コンテキスト復帰時のエンティティ二重生成・幽霊化・進行状態破壊を防止
- *   - mainLoop() にて stage_clear / rivet_collapse / gameover の余韻遷移を visDt ベースの gameState.afterglowTimer 減算駆動へ移行し、デバッグパネル展開中およびバックグラウンド離脱中の完全一時停止を実現
- *   - 下段中央リスタートボタン（#btn-quick-reset）に 2.5秒自動解除付きの 2タップ確認制御（setResetConfirmUI() 連動）を追加し、音量ボタン隣接による誤爆リセットを防止
+ *   - 全ステージ開始時およびステージ切替時の開始バナー（説明メッセージ）表示を完全廃止（showStageBanner 呼び出しを削除し、buildActiveStageScene() 内で常に hideStageBanner() を維持）
+ *   - ステージ切替直後（buildActiveStageScene() 内）に updateLayout() を実行してから snapCameraToStage() を呼び出すことで、ステージごとの高さに応じた機種非依存の動的カメラフィットを初回フレームから即時反映
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -80,7 +79,6 @@ import {
   updateHUD,
   showGameOverModal,
   hideModal,
-  showStageBanner,
   hideStageBanner,
   isDebugPanelOpen,
   setDebugSelectionUI,
@@ -199,10 +197,8 @@ function handleQuickResetTap() {
 
 /**
  * 状態初期化済みの現在ステージに対して 3D 地形・エンティティ・キャラ・カメラを一括構築
- * @param {boolean} showBanner ステージ開始バナーを表示するか
- * @param {string} [customBannerSub=''] バナーのサブテキスト上書き
  */
-function buildActiveStageScene(showBanner, customBannerSub = '') {
+function buildActiveStageScene() {
   const stageDef = getStageDef(gameState.stageIndex);
   const diff = getLoopDifficulty(gameState.loop);
 
@@ -214,15 +210,11 @@ function buildActiveStageScene(showBanner, customBannerSub = '') {
   buildStageWorld(stageDef);
   populateStageEntities(stageDef, diff.fireballSpeedMul);
   syncInitialCharacterTransforms(stageDef);
+  updateLayout();
   snapCameraToStage();
   updateShadowCameraFollow();
   updateHUD(true);
-
-  if (showBanner) {
-    showStageBanner(gameState.stageIndex, gameState.loop, customBannerSub);
-  } else {
-    hideStageBanner();
-  }
+  hideStageBanner();
 }
 
 /**
@@ -241,7 +233,7 @@ function startNewGame(startPlaying = true) {
     hideModal(false);
   }
 
-  buildActiveStageScene(startPlaying);
+  buildActiveStageScene();
 
   if (startPlaying) {
     lastFrameWallMs = getNowMs();
@@ -255,14 +247,13 @@ function startNewGame(startPlaying = true) {
  * 次ステージまたは次周回 25m へシームレスに遷移
  * @param {number} nextStageIndex 0..3
  * @param {number} nextLoop 1..N
- * @param {string} [customBannerSub='']
  */
-function advanceToStage(nextStageIndex, nextLoop, customBannerSub = '') {
+function advanceToStage(nextStageIndex, nextLoop) {
   clearResetConfirm();
   isGameOverModalShown = false;
   hideModal(true);
   prepareStageState(nextStageIndex, nextLoop, 'playing');
-  buildActiveStageScene(true, customBannerSub);
+  buildActiveStageScene();
   lastFrameWallMs = getNowMs();
 }
 
@@ -275,7 +266,7 @@ function handleStageClearAfterglow() {
   if (nextStageIdx < STAGE_META.length) {
     advanceToStage(nextStageIdx, gameState.loop);
   } else {
-    advanceToStage(0, gameState.loop + 1, '周回クリア！難易度アップ！');
+    advanceToStage(0, gameState.loop + 1);
   }
 }
 
@@ -285,10 +276,7 @@ function handleStageClearAfterglow() {
 function handleRivetCollapseAfterglow() {
   if (gameState.phase !== 'rivet_collapse') return;
   const nextLoop = gameState.loop + 1;
-  const subMsg = nextLoop >= 5
-    ? '最高難易度 LOOP！HP+1回復！'
-    : `LOOP ${nextLoop} 突入！HP+1回復・スピードUP！`;
-  advanceToStage(0, nextLoop, subMsg);
+  advanceToStage(0, nextLoop);
 }
 
 /**
@@ -330,7 +318,7 @@ function jumpToDebugStage(stageIndex, loopNum) {
   gameState.simTimeSec = 0;
 
   prepareStageState(safeStage, safeLevel, 'playing');
-  buildActiveStageScene(true, `DEBUG START · L${safeLevel}`);
+  buildActiveStageScene();
 
   lastFrameWallMs = getNowMs();
   if (animFrameId === null && !gameState.isContextLost) {
@@ -697,7 +685,7 @@ function bootApplication() {
 
   // 8) ロード完了まで進行停止状態で 25m ステージを先行構築し、Layer 1 スピナーを維持したままループ開始
   initNewRunState(false);
-  buildActiveStageScene(false);
+  buildActiveStageScene();
   startMainLoop();
 
   // 9) 3D ロボットモデル（GLTF）を非同期ロードし、完了直後に安全順序でいきなりスタート

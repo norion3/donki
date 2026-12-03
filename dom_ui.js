@@ -1,9 +1,9 @@
 /**
  * dom_ui.js
- * @version v1.4 (Power-Up Warning Frame Sync & 2-Tap Reset Confirm UI - Phase 8)
+ * @version v1.5 (Device-Agnostic Layout Measurement & DOM Occupancy Bounds - Phase 2)
  * @changes
- *   - constants.js から POWER_UP_WARN_SEC をインポートし、updateHUD() にてハイパー電池残り時間 <= POWER_UP_WARN_SEC の警告状態（#power-frame.is-warning）を前回値キャッシュ比較で差分同期するよう追加
- *   - 下段中央リスタートボタン（#btn-quick-reset）の2タップ確認待機状態（.is-confirm・aria-pressed・aria-label）を差分更新する setResetConfirmUI() を実装し、ボタン非表示時は自動で待機解除するよう連携
+ *   - updateLayout() の画面サイズ・UI占有帯計測を完全機種非依存化し、visualViewport 基準の実効画面サイズ（vw, vh）と上部 HUD 下端（topOccPx）・下部操作部最上端（botOccPx）の DOM 実測矩形を viewportState へ格納するよう実装
+ *   - 要素の非表示・レイアウト未確定（高さ 0）の瞬間に備え、直前有効実測値キャッシュ（lastValidTopOccPx / lastValidBotOccPx）と割合ベースの安全フォールバックを追加
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -178,6 +178,10 @@ let modalCenterRafId = null;
 let bannerHideTimerId = null;
 let isMounted = false;
 let debugPanelOpen = false;
+
+/** DOM 実測占有帯（topOccPx / botOccPx）の直前有効値キャッシュ（非表示・高さ 0 瞬間用フォールバック） */
+let lastValidTopOccPx = 0;
+let lastValidBotOccPx = 0;
 
 /** ゼロアロケーション投影用ワークバッファ */
 const _floatProjOut = { x: 0, y: 0, visible: false };
@@ -992,7 +996,7 @@ export function clearFloatTexts() {
  * ========================================================================== */
 
 /**
- * iPhone WebView / 通常ブラウザの画面サイズ・セーフエリア・3Dレンダラー・カメラを一括同期
+ * 画面サイズ・セーフエリア・HUD/操作部実測占有帯・3Dレンダラー・カメラを一括同期（完全機種非依存）
  * - キーボード展開中（INPUT / TEXTAREA フォーカス中）は Canvas 潰れ防止のため即スキップ
  * - --safe-top は PlatformDetector.isInAppWebView に応じて 52px / 8px へ厳密分岐
  * @param {{onAfterResize?: (sizeChanged: boolean) => void}} [options]
@@ -1029,14 +1033,71 @@ export function updateLayout(options = {}) {
   rootEl.style.setProperty('--safe-top', `calc(env(safe-area-inset-top, 0px) + ${topAddPx}px)`);
   rootEl.style.setProperty('--safe-bottom', `max(${safeBottomMin}px, env(safe-area-inset-bottom, 0px))`);
 
-  // 実測した HUD・デッキ・セーフエリア高さを viewportState へ反映（camera.js が参照）
+  // 実測した HUD 下端（topOccPx）・下部操作部最上端（botOccPx）を完全機種非依存で取得（camera.js が参照）
+  const rootRect = uiRefs.appRoot ? uiRefs.appRoot.getBoundingClientRect() : null;
+  const rootTop = rootRect ? rootRect.top : offsetTop;
+
   const headerRect = uiRefs.headerEl ? uiRefs.headerEl.getBoundingClientRect() : null;
   const deckRect = uiRefs.controlsDeckEl ? uiRefs.controlsDeckEl.getBoundingClientRect() : null;
+
+  // 上部占有帯（topOccPx）：HUD バー下端の実測位置（GRAVITY ヘッダー・SafeArea を自動内包）
+  let measuredTopOcc = 0;
+  if (headerRect && headerRect.height > 0) {
+    measuredTopOcc = Math.round(headerRect.bottom - rootTop);
+  }
+  const topFallbackPx = Math.round(clamp(topAddPx + 30, vh * 0.06, vh * 0.22));
+  let topOccPx;
+  if (measuredTopOcc > 0 && measuredTopOcc < vh * 0.45) {
+    topOccPx = measuredTopOcc;
+    lastValidTopOccPx = topOccPx;
+  } else if (lastValidTopOccPx > 0 && lastValidTopOccPx < vh * 0.45) {
+    topOccPx = lastValidTopOccPx;
+  } else {
+    topOccPx = topFallbackPx;
+  }
+
+  // 下部占有帯（botOccPx）：下部操作部（デッキ・ジョグ・パンチ・ジャンプ・ユーティリティ）で最も上にある要素の上端を実測
+  const bottomCandidates = [
+    uiRefs.controlsDeckEl,
+    uiRefs.jogZone,
+    uiRefs.jogBase,
+    uiRefs.rightControls,
+    uiRefs.btnPunch,
+    uiRefs.btnJump,
+    uiRefs.utilityDock
+  ];
+  let minBottomElTop = Infinity;
+  for (let i = 0; i < bottomCandidates.length; i++) {
+    const el = bottomCandidates[i];
+    if (!el) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.height > 0 && rect.width > 0) {
+      const relTop = rect.top - rootTop;
+      if (relTop > vh * 0.45 && relTop < minBottomElTop) {
+        minBottomElTop = relTop;
+      }
+    }
+  }
+  const measuredBotOcc = Number.isFinite(minBottomElTop) ? Math.round(vh - minBottomElTop) : 0;
+  const botFallbackPx = Math.round(clamp(136 + safeBottomMin, vh * 0.14, vh * 0.25));
+  let botOccPx;
+  if (measuredBotOcc > 0 && measuredBotOcc < vh * 0.45) {
+    botOccPx = measuredBotOcc;
+    lastValidBotOccPx = botOccPx;
+  } else if (lastValidBotOccPx > 0 && lastValidBotOccPx < vh * 0.45) {
+    botOccPx = lastValidBotOccPx;
+  } else {
+    botOccPx = botFallbackPx;
+  }
 
   viewportState.w = vw;
   viewportState.h = vh;
   viewportState.dpr = dpr;
-  viewportState.safeTopPx = headerRect && headerRect.top > 0 ? Math.round(headerRect.top) : topAddPx;
+  viewportState.topOccPx = topOccPx;
+  viewportState.botOccPx = botOccPx;
+  viewportState.safeTopPx = headerRect && headerRect.height > 0
+    ? Math.max(0, Math.round(headerRect.top - rootTop))
+    : topAddPx;
   viewportState.topHudH = headerRect && headerRect.height > 0 ? Math.round(headerRect.height) : 30;
   viewportState.bottomDeckH = deckRect && deckRect.height > 0 ? Math.round(deckRect.height) : 136;
   viewportState.safeBottomPx = safeBottomMin;

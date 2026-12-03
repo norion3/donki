@@ -1,9 +1,11 @@
 /**
  * player_ctrl.js
- * @version v1.6 (Down-Button Unbiased Random Gesture & Goal Random Gesture Sequencer - Phase 5)
+ * @version v1.7 (Takeoff-Y Fall Damage, Elevator Cushion, Invuln Fall/Abyss Protection, Heroine Goal Quips & 100m 6F Auto-Reunion - Phase 5)
  * @changes
- *   - 下ボタン時の 'Sitting' を廃止し、はしご上端・下端（|x - lad.x| < 0.72）およびリフト上を除外した場所で実在クリップ動的フィルタ＋境界連続禁止付きシャッフルバッグによるランダムジェスチャー（正面向き・押し中ループ・移動／ジャンプ／パンチ即キャンセル＆パンチ即時向きスナップ）を実装
- *   - ステージクリア（25m/50m/75m）および 100m 杭抜き崩落クリア共通のゴール時ジェスチャーシーケンサー（単独3種＋2段コンボ4種から実在クリップのみで重複ゼロ生成・ヒロイン連動・境界連続禁止シャッフルバッグ）を実装
+ *   - 落下距離判定をジャンプ頂点から離陸点（takeoffY）基準へ統一し、75m 循環エレベーター着地時の落下ダメージを無効化（クッション着地）
+ *   - 点滅無敵（invulnTimer > 0）およびハイパー電池無敵（powerTimer > 0）の双方で高所落下ダメージを 0 とし、75m 奈落落下も無傷で直前安全床へ自動復帰するよう統一（triggerTimeoutHit() は isTimeout: true で分離し無敵貫通を維持）
+ *   - ゴール時のヒロイン短い英語メッセージ（6種・境界連続禁止シャッフルバッグ・内側自動オフセット・0.25秒遅延）を追加
+ *   - 100m 杭全抜き崩落演出（rivet_collapse）に 6F ヒロインのもとへの自動合流（1.65秒待機後に 0.70秒の3次ベジェ中央吹き抜け＋手前 Z アーク跳躍 → 着地瞬間にゴールジェスチャーシーケンサー＆ヒロイン英語メッセージ発火）を実装
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -206,6 +208,39 @@ const goalGestureSeq = {
   elapsed: 0
 };
 
+/** ゴール時のヒロイン短い英語メッセージ候補（6種・境界連続禁止シャッフルバッグ） */
+const HEROINE_GOAL_QUIPS = Object.freeze([
+  'THANK YOU!',
+  'MY HERO!',
+  'YOU DID IT!',
+  'AMAZING!',
+  'AWESOME!',
+  'YAY!'
+]);
+
+const heroineGoalQuipBagState = {
+  bag: [],
+  lastKey: null,
+  sig: ''
+};
+
+const heroineGoalQuipState = {
+  pending: false,
+  delayTimer: 0
+};
+
+/** 100m 崩落後の 6F 自動合流演出タイムライン定数＆実行ステート */
+const RIVET_REUNION_START_SEC = 1.65;
+const RIVET_REUNION_JUMP_DUR = 0.70;
+
+const rivetReunionState = {
+  elapsed: 0,
+  phase: 'wait',
+  startX: 0,
+  startY: 0,
+  trailTimer: 0
+};
+
 /**
  * AnimController 内に指定クリップが実在するか安全判定
  * @param {object|null} animCtrl
@@ -335,6 +370,45 @@ function resetGoalGestureSequence() {
   goalGestureSeq.pattern = null;
   goalGestureSeq.stepIdx = 0;
   goalGestureSeq.elapsed = 0;
+}
+
+/**
+ * ゴール時のヒロイン短い英語メッセージ予約をリセット
+ */
+function resetHeroineGoalQuip() {
+  heroineGoalQuipState.pending = false;
+  heroineGoalQuipState.delayTimer = 0;
+}
+
+/**
+ * ゴール時のヒロイン短い英語メッセージを遅延予約
+ * @param {number} [delaySec=0.25]
+ */
+function scheduleHeroineGoalQuip(delaySec = 0.25) {
+  heroineGoalQuipState.pending = true;
+  heroineGoalQuipState.delayTimer = Math.max(0, safeFinite(delaySec, 0.25));
+}
+
+/**
+ * 予約中のヒロイン英語メッセージを時間更新し、到達時に内側オフセットで表示
+ * @param {number} dt 秒
+ */
+function updateHeroineGoalQuip(dt) {
+  if (!heroineGoalQuipState.pending) return;
+  heroineGoalQuipState.delayTimer -= dt;
+  if (heroineGoalQuipState.delayTimer > 0) return;
+
+  heroineGoalQuipState.pending = false;
+  const stageDef = stageRuntime.stageDef;
+  const hr = stageDef ? stageDef.heroine : null;
+  if (!hr) return;
+
+  const phrase = drawFromShuffleBag(heroineGoalQuipBagState, HEROINE_GOAL_QUIPS);
+  if (!phrase) return;
+
+  const qx = hr.x > 1.2 ? hr.x - 1.35 : hr.x + 1.25;
+  const qy = hr.y + 0.58;
+  enqueueFloatText(qx, qy, phrase, 'pink');
 }
 
 /**
@@ -624,6 +698,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   player.isCrouching = false;
   activeDownGesture = null;
   resetGoalGestureSequence();
+  resetHeroineGoalQuip();
   player.punchTimer = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
@@ -660,20 +735,30 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
 /**
  * プレイヤー被ダメージ処理（通常接触・高所落下・奈落落下・タイムアウト共通）
  * @param {number} [knockDir=0] ノックバック方向 (+1 / -1)
- * @param {{isFallDamage?: boolean, fromAbyss?: boolean, label?: string}} [options]
+ * @param {{isFallDamage?: boolean, fromAbyss?: boolean, isTimeout?: boolean, label?: string}} [options]
  */
 export function hurtPlayer(knockDir = 0, options = {}) {
   if (gameState.phase !== 'playing') return;
 
   const isFallDamage = Boolean(options.isFallDamage);
   const fromAbyss = Boolean(options.fromAbyss);
+  const isTimeout = Boolean(options.isTimeout);
+  const isPower = gameState.powerTimer > 0;
 
-  // 無敵時間中の扱い：通常ダメージは無視、奈落落下のみノーダメージで安全床へ即時救出
-  if (player.invulnTimer > 0) {
-    if (fromAbyss) {
-      warpPlayerToSafeRecovery();
+  // 点滅無敵＆ハイパー電池無敵の扱い（タイムアウトのみ無敵貫通）
+  if (!isTimeout) {
+    if (player.invulnTimer > 0) {
+      if (fromAbyss) {
+        warpPlayerToSafeRecovery();
+      }
+      return;
     }
-    return;
+    if (isPower && (isFallDamage || fromAbyss)) {
+      if (fromAbyss) {
+        warpPlayerToSafeRecovery();
+      }
+      return;
+    }
   }
 
   stageRuntime.tookDamageInStage = true;
@@ -720,8 +805,8 @@ export function hurtPlayer(knockDir = 0, options = {}) {
  */
 export function triggerTimeoutHit() {
   if (gameState.phase !== 'playing') return;
-  player.invulnTimer = 0; // タイムアウトは無敵貫通で確実に1ダメージ
-  hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'TIME UP!' });
+  player.invulnTimer = 0; // タイムアウトは点滅無敵・ハイパー無敵ともに貫通で確実に1ダメージ
+  hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, isTimeout: true, label: 'TIME UP!' });
 }
 
 /* ============================================================================
@@ -790,13 +875,14 @@ export function triggerStageClear() {
   releaseAllInputsSafe();
 
   startGoalGestureSequence();
+  scheduleHeroineGoalQuip(0.25);
   if (world3D.bossAnim) world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
 
   gameState.afterglowTimer = AFTERGLOW_CLEAR_MS * 0.001;
 }
 
 /**
- * 100m 全8本杭抜き完了 → 中央床崩落＆ボス大墜落 → 周回クリア遷移
+ * 100m 全8本杭抜き完了 → 中央床崩落＆ボス大墜落 → 6F 自動合流 → 周回クリア遷移
  */
 export function triggerRivetCollapseClear() {
   if (gameState.phase !== 'playing') return;
@@ -858,7 +944,23 @@ export function triggerRivetCollapseClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
-  startGoalGestureSequence();
+  // 6F 着地後にゴールジェスチャー＆ヒロイン英語メッセージを発火するため初期化
+  resetGoalGestureSequence();
+  resetHeroineGoalQuip();
+  rivetReunionState.elapsed = 0;
+  rivetReunionState.phase = 'wait';
+  rivetReunionState.startX = player.x;
+  rivetReunionState.startY = player.y;
+  rivetReunionState.trailTimer = 0;
+
+  if (world3D.playerAnim) {
+    const waitClip = hasAnimClip(world3D.playerAnim, 'Yes') ? 'Yes' : 'Idle';
+    world3D.playerAnim.play(waitClip, { loop: THREE.LoopRepeat, fade: 0.08, force: true });
+  }
+  if (world3D.friendAnim) {
+    const friendWaitClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Idle';
+    world3D.friendAnim.play(friendWaitClip, { loop: THREE.LoopRepeat, fade: 0.08, force: true });
+  }
   if (world3D.bossAnim) {
     world3D.bossAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 0.9, fade: 0.06, force: true });
   }
@@ -1266,18 +1368,10 @@ export function updatePlayer(dt) {
       }
     }
 
-    // 落下開始点トラッキング（最高点または踏み外し点を正確に記録）
+    // 落下開始点トラッキング（離陸・踏み外し時点の高さ takeoffY を維持し、ジャンプ頂点へ上書きしない）
     if (!player.grounded) {
-      if (player.vy <= 0) {
-        if (!player.wasFalling) {
-          player.wasFalling = true;
-          player.fallStartY = player.y;
-        } else if (player.y > player.fallStartY) {
-          player.fallStartY = player.y;
-        }
-      } else {
-        player.wasFalling = false;
-        player.fallStartY = player.y;
+      if (player.vy <= 0 && !player.wasFalling) {
+        player.wasFalling = true;
       }
     } else {
       player.wasFalling = false;
@@ -1329,7 +1423,6 @@ export function updatePlayer(dt) {
             : clampedY;
           player.vy = 0;
           player.wasFalling = true;
-          player.fallStartY = player.y;
           ladderCeilingBlockFloorIdx = -1;
           break;
         }
@@ -1383,8 +1476,8 @@ export function updatePlayer(dt) {
         ladderCeilingBlockFloorIdx = -1;
         landedOnSolidFloor = true;
 
-        // 高所落下ダメージ判定（>= 2.30 ユニットで 1ダメージ＋直前安全床復帰）
-        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD) {
+        // 高所落下ダメージ判定（離陸点基準 >= 2.30 ユニット・点滅無敵＆ハイパー無敵時はノーダメージ）
+        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && !isPower && player.invulnTimer <= 0) {
           hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
           return;
         }
@@ -1395,7 +1488,7 @@ export function updatePlayer(dt) {
     }
 
     // ------------------------------------------------------------------------
-    // 4) 75m 循環エレベーター着地キャッチ判定（固体フロア非着地時）
+    // 4) 75m 循環エレベーター着地キャッチ判定（クッション着地・落下ダメージ無効）
     // ------------------------------------------------------------------------
     if (!landedOnSolidFloor && !ridingElev && stageRuntime.elevatorPlatforms.length > 0 && player.vy <= 0) {
       const plats = stageRuntime.elevatorPlatforms;
@@ -1405,8 +1498,6 @@ export function updatePlayer(dt) {
         if (Math.abs(player.x - plat.x) > plat.halfWidth + 0.20) continue;
 
         if (prevY >= plat.prevY - 0.26 && player.y <= plat.y + 0.16) {
-          const fallDist = player.wasFalling ? (player.fallStartY - plat.y) : 0;
-
           player.y = plat.y;
           player.vy = 0;
           player.grounded = true;
@@ -1414,11 +1505,6 @@ export function updatePlayer(dt) {
           player.wasFalling = false;
           player.fallStartY = plat.y;
           ladderCeilingBlockFloorIdx = -1;
-
-          if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD) {
-            hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
-            return;
-          }
           break;
         }
       }
@@ -1449,7 +1535,7 @@ export function updatePlayer(dt) {
       player.fallStartY = f0Y;
       ladderCeilingBlockFloorIdx = -1;
 
-      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD) {
+      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && !isPower && player.invulnTimer <= 0) {
         hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
         return;
       }
@@ -1706,6 +1792,7 @@ export function updatePlayerGameOverAnim(dt) {
 export function updatePlayerStageClearAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   updateGoalGestureSequence(safeDt);
+  updateHeroineGoalQuip(safeDt);
 
   const stageDef = stageRuntime.stageDef;
   const hr = stageDef ? stageDef.heroine : null;
@@ -1730,14 +1817,107 @@ export function updatePlayerStageClearAnim(dt) {
 }
 
 /**
- * 100m 全杭抜き崩落余韻中のプレイヤー姿勢安定化
+ * 100m 全杭抜き崩落余韻中の 6F 自動合流（3次ベジェ中央吹き抜け＋手前 Z アーク）＆ゴール演出更新
  * @param {number} dt 秒
  */
 export function updatePlayerRivetCollapseAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
-  updateGoalGestureSequence(safeDt);
-
   if (!world3D.playerGroup) return;
-  world3D.playerGroup.position.set(player.x, player.y, 0.06);
-  world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0, 8, safeDt);
+
+  const stageDef = stageRuntime.stageDef;
+  const hr = stageDef ? stageDef.heroine : null;
+  rivetReunionState.elapsed += safeDt;
+
+  // Phase A/B: ボス墜落＋激突余韻（0.00〜1.65秒）は安全な外側足場で待機
+  if (rivetReunionState.phase === 'wait') {
+    world3D.playerGroup.position.set(player.x, player.y, 0.06);
+    world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0, 8, safeDt);
+
+    if (rivetReunionState.elapsed >= RIVET_REUNION_START_SEC) {
+      rivetReunionState.phase = 'jump';
+      rivetReunionState.startX = player.x;
+      rivetReunionState.startY = player.y;
+      rivetReunionState.trailTimer = 0;
+      sound.playJump();
+      if (world3D.playerAnim) {
+        const jumpClip = hasAnimClip(world3D.playerAnim, 'WalkJump') ? 'WalkJump' : 'Jump';
+        world3D.playerAnim.play(jumpClip, {
+          loop: THREE.LoopOnce,
+          timeScale: 1.0,
+          fade: 0.06,
+          force: true
+        });
+      }
+    }
+    return;
+  }
+
+  // Phase C: 6F ヒロインのもとへ 3 次ベジェ軌道（中央吹き抜け通過＋手前 Z アーク）で自動跳躍（1.65〜2.35秒）
+  if (rivetReunionState.phase === 'jump') {
+    const u = clamp((rivetReunionState.elapsed - RIVET_REUNION_START_SEC) / RIVET_REUNION_JUMP_DUR, 0, 1);
+    const tx = hr ? safeFinite(hr.clearPlayerX, -0.60) : -0.60;
+    const ty = hr ? safeFinite(hr.y, 14.70) : 14.70;
+    const sx = rivetReunionState.startX;
+    const sy = rivetReunionState.startY;
+    const side = sx >= 0 ? 1 : -1;
+    const p1x = side * 0.4;
+    const p1y = Math.min(ty, sy + 1.8);
+    const p2y = ty + 0.55;
+    const om = 1 - u;
+
+    player.x = om * om * om * sx + 3 * om * om * u * p1x + 3 * om * u * u * tx + u * u * u * tx;
+    player.y = om * om * om * sy + 3 * om * om * u * p1y + 3 * om * u * u * p2y + u * u * u * ty;
+    player.z = 0.08 * u + Math.sin(u * Math.PI) * 1.35;
+
+    world3D.playerGroup.position.set(player.x, player.y, player.z);
+    world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.15, 10, safeDt);
+
+    rivetReunionState.trailTimer -= safeDt;
+    if (rivetReunionState.trailTimer <= 0 && u < 0.96) {
+      rivetReunionState.trailTimer = 0.07;
+      spawnParticles(player.x, player.y + 0.35, player.z, 0xfacc15, 2, 2.4);
+    }
+
+    if (u >= 1) {
+      rivetReunionState.phase = 'celebrate';
+      player.x = tx;
+      player.y = ty;
+      player.z = 0.08;
+      if (hr) {
+        player.currentFloorIdx = hr.floorIdx;
+      }
+      world3D.playerGroup.position.set(player.x, player.y, player.z);
+
+      const fxX = hr ? hr.x : player.x;
+      const fxY = (hr ? hr.y : player.y) + 0.9;
+      spawnParticles(fxX, fxY, 0.1, 0xf472b6, 18, 5.6);
+      spawnParticles(fxX, fxY, 0.1, 0xfacc15, 16, 5.6);
+
+      startGoalGestureSequence();
+      scheduleHeroineGoalQuip(0.25);
+    }
+    return;
+  }
+
+  // Phase D: 6F 着地後のヒロイン横並びクリア演出（2.35〜4.15秒）
+  updateGoalGestureSequence(safeDt);
+  updateHeroineGoalQuip(safeDt);
+
+  if (!hr || !world3D.friendGroup) return;
+  const targetPX = safeFinite(hr.clearPlayerX, -0.60);
+  const targetFX = safeFinite(hr.clearFriendX, 0.55);
+
+  player.x = expLerp(player.x, targetPX, 7, safeDt);
+  player.y = expLerp(player.y, hr.y, 10, safeDt);
+
+  world3D.playerGroup.position.set(
+    player.x,
+    player.y,
+    expLerp(world3D.playerGroup.position.z, 0.08, 7, safeDt)
+  );
+  world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.15, 8, safeDt);
+
+  world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
+  world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+  world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.15, 8, safeDt);
 }
