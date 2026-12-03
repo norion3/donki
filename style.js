@@ -1,10 +1,10 @@
 /**
  * style.js
- * @version v1.4 (Home-Bar Safe Jog Zone, Non-Overlapping Utility Hit Slop, Reset Confirm & Power Warning Styles - Phase 7)
+ * @version v1.5 (Quip Hold Styles, Goal Quip & Clear Heart Animations - Pattern B Phase 4)
  * @changes
- *   - #jog-zone の負の margin-bottom (-15px / -12px / -10px) を 0 へ撤廃して iPhone ホームバー領域への侵入をゼロ化し、#jog-base の top 位置調整で右手ボタンとの高さ一致を維持
- *   - .util-btn::after の透明 Hit Slop を inset: -5px から inset: -3px へ微調整し、390px 幅における #btn-punch との 4px 干渉重複を解消
- *   - ハイパー電池残り 2.0 秒時の枠点滅警告スタイル（#power-frame.is-active.is-warning）およびリスタート 2 タップ確認待機スタイル（#btn-quick-reset.is-confirm）を追加
+ *   - プレイ中ボス＆ヒロイン台詞専用クラス .float-text.is-quip（2.2秒ポップ滞在アニメーション rtdkQuipHold・文字強調＆濃縁取り）を追加
+ *   - ゴール時ヒロイン台詞専用クラス .float-text.is-goal-quip（1.45秒ポップ滞在アニメーション rtdkGoalQuipHold・クリア余韻内完走対応）を追加
+ *   - クリア時自前SVGハート演出用クラス .float-heart（1.65秒ポップ＆ふわふわ浮遊アニメーション rtdkClearHeart）を追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -157,10 +157,77 @@ html, body {
 .float-text.tone-pink    { color: #f9a8d4; font-size: 20px; }
 .float-text.tone-purple  { color: #d8b4fe; font-size: 14px; }
 
+.float-text.is-quip {
+  font-size: 19px;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 2px 0 rgba(2, 6, 23, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.92),
+    1.5px 0 0 rgba(2, 6, 23, 0.92),
+    -1.5px 0 0 rgba(2, 6, 23, 0.92),
+    0 3px 9px rgba(0, 0, 0, 0.94);
+  animation: rtdkQuipHold 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.float-text.is-goal-quip {
+  font-size: 21px;
+  letter-spacing: 0.04em;
+  text-shadow:
+    0 2px 0 rgba(2, 6, 23, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.92),
+    1.5px 0 0 rgba(2, 6, 23, 0.92),
+    -1.5px 0 0 rgba(2, 6, 23, 0.92),
+    0 3px 10px rgba(0, 0, 0, 0.95);
+  animation: rtdkGoalQuipHold 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.float-heart {
+  position: absolute;
+  pointer-events: none;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 2px 6px rgba(244, 114, 182, 0.72)) drop-shadow(0 0 2px rgba(2, 6, 23, 0.95));
+  animation: rtdkClearHeart 1.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.float-heart svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 @keyframes rtdkFloatUp {
   0%   { opacity: 0; transform: translate(-50%, -25%) scale(0.65); }
   18%  { opacity: 1; transform: translate(-50%, -62%) scale(1.12); }
   100% { opacity: 0; transform: translate(-50%, -165%) scale(0.96); }
+}
+
+@keyframes rtdkQuipHold {
+  0%   { opacity: 0; transform: translate(-50%, -28%) scale(0.62); }
+  9%   { opacity: 1; transform: translate(-50%, -62%) scale(1.12); }
+  14%  { opacity: 1; transform: translate(-50%, -58%) scale(1.0); }
+  84%  { opacity: 1; transform: translate(-50%, -66%) scale(1.0); }
+  100% { opacity: 0; transform: translate(-50%, -88%) scale(0.95); }
+}
+
+@keyframes rtdkGoalQuipHold {
+  0%   { opacity: 0; transform: translate(-50%, -24%) scale(0.60); }
+  12%  { opacity: 1; transform: translate(-50%, -62%) scale(1.14); }
+  20%  { opacity: 1; transform: translate(-50%, -58%) scale(1.0); }
+  80%  { opacity: 1; transform: translate(-50%, -66%) scale(1.0); }
+  100% { opacity: 0; transform: translate(-50%, -88%) scale(0.95); }
+}
+
+@keyframes rtdkClearHeart {
+  0%   { opacity: 0; transform: translate(-50%, -20%) scale(0.35); }
+  14%  { opacity: 1; transform: translate(-50%, -62%) scale(1.22); }
+  24%  { opacity: 1; transform: translate(-50%, -58%) scale(1.0); }
+  48%  { opacity: 1; transform: translate(-50%, -74%) scale(1.08); }
+  72%  { opacity: 1; transform: translate(-50%, -68%) scale(1.0); }
+  84%  { opacity: 1; transform: translate(-50%, -82%) scale(1.04); }
+  100% { opacity: 0; transform: translate(-50%, -106%) scale(0.90); }
 }
 
 /* --------------------------------------------------------------------------

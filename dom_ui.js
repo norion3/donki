@@ -1,9 +1,11 @@
 /**
  * dom_ui.js
- * @version v1.5 (Device-Agnostic Layout Measurement & DOM Occupancy Bounds - Phase 2)
+ * @version v1.6 (Quip/Goal/ClearHeart Float Expansion, 3D Re-Projection Tracking, Jog 0.48/0.72 Sync & Renderer Layout Cache - Pattern B Phase 5)
  * @changes
- *   - updateLayout() の画面サイズ・UI占有帯計測を完全機種非依存化し、visualViewport 基準の実効画面サイズ（vw, vh）と上部 HUD 下端（topOccPx）・下部操作部最上端（botOccPx）の DOM 実測矩形を viewportState へ格納するよう実装
- *   - 要素の非表示・レイアウト未確定（高さ 0）の瞬間に備え、直前有効実測値キャッシュ（lastValidTopOccPx / lastValidBotOccPx）と割合ベースの安全フォールバックを追加
+ *   - flushFloatTextQueue() にプレイ中セリフ（quippink / quiprose → tone-pink/rose is-quip・2250ms）、ゴール台詞（goalpink → tone-pink is-goal-quip・1500ms）、クリア時自前SVGハート（clearheart → float-heart・SVG_HEART描画・1700ms）の専用展開を追加（通常スコア920msは維持）
+ *   - 滞在型フローティング要素（is-quip / is-goal-quip / float-heart）のワールド座標を保持し、flushFloatTextQueue() 呼出ごとに毎描画フレームで3D再投影追従する updateTrackedFloatPositions() を追加（カメラズーム中の画面ズレ0px化）
+ *   - setJogDotsState() の上下ドット発光閾値をはしご吸着35.8°化に合わせて 0.48 / 0.72 へ同期
+ *   - updateLayout() にレンダラー専用キャッシュ（rendererLayoutCache）を導入し、renderer/camera 参照・幅・高さ・DPR の変化時のみ setSize() / updateProjectionMatrix() を実行するようガード
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -182,6 +184,18 @@ let debugPanelOpen = false;
 /** DOM 実測占有帯（topOccPx / botOccPx）の直前有効値キャッシュ（非表示・高さ 0 瞬間用フォールバック） */
 let lastValidTopOccPx = 0;
 let lastValidBotOccPx = 0;
+
+/** レンダラー／カメラ同期の前回値キャッシュ（不要な setSize / updateProjectionMatrix 抑止） */
+const rendererLayoutCache = {
+  renderer: null,
+  camera: null,
+  w: 0,
+  h: 0,
+  dpr: 0
+};
+
+/** 毎描画フレームで3Dワールド座標を再投影追従する滞在型フローティング要素リスト */
+const activeTrackedFloats = [];
 
 /** ゼロアロケーション投影用ワークバッファ */
 const _floatProjOut = { x: 0, y: 0, visible: false };
@@ -616,8 +630,8 @@ export function setJogDotsState(mx, my) {
   const absMx = Math.abs(mx);
   const absMy = Math.abs(my);
 
-  const up = my > 0.42 && absMy >= absMx * 0.60;
-  const down = my < -0.42 && absMy >= absMx * 0.60;
+  const up = my > 0.48 && absMy >= absMx * 0.72;
+  const down = my < -0.48 && absMy >= absMx * 0.72;
   const left = mx < -0.22 && absMx >= absMy * 0.35;
   const right = mx > 0.22 && absMx >= absMy * 0.35;
 
@@ -931,25 +945,57 @@ export function closeDebugPanel() {
 }
 
 /* ============================================================================
- * 7. フローティングスコア予約キュー消費描画（XSS安全・二重回収・上限保護）
+ * 7. フローティングスコア予約キュー消費描画（XSS安全・二重回収・上限保護・3D追従）
  * ========================================================================== */
 
 /**
- * Tier 3 が pendingFloatTextQueue へ予約したフローティングテキストを一括生成・描画
+ * 滞在型フローティング要素（is-quip / is-goal-quip / float-heart）の画面座標を毎描画フレーム再投影追従
+ * @param {HTMLElement} layer
+ */
+function updateTrackedFloatPositions(layer) {
+  for (let i = activeTrackedFloats.length - 1; i >= 0; i--) {
+    const entry = activeTrackedFloats[i];
+    if (!entry || !entry.el || entry.el.parentNode !== layer) {
+      activeTrackedFloats.splice(i, 1);
+      continue;
+    }
+    const proj = projectWorldToScreen(entry.wx, entry.wy, entry.wz, _floatProjOut);
+    if (proj.visible) {
+      entry.el.style.left = `${Math.round(proj.x)}px`;
+      entry.el.style.top = `${Math.round(proj.y)}px`;
+      if (entry.el.style.visibility === 'hidden') {
+        entry.el.style.visibility = '';
+      }
+    } else {
+      entry.el.style.visibility = 'hidden';
+    }
+  }
+}
+
+/**
+ * Tier 3 が pendingFloatTextQueue へ予約したフローティングテキストを一括生成・描画し、
+ * 滞在型ノード（台詞・クリアハート）の3D座標追従を毎描画フレーム更新する
  */
 export function flushFloatTextQueue() {
-  const count = pendingFloatTextQueue.count;
-  if (count <= 0) return;
-
   const layer = uiRefs.floatLayer;
+  const count = pendingFloatTextQueue.count;
+
   if (!layer) {
-    clearFloatTextQueue();
+    if (count > 0) clearFloatTextQueue();
+    activeTrackedFloats.length = 0;
     return;
   }
 
+  // 既存の滞在型ノードをカメラズーム・移動へ毎描画フレーム追従させる
+  if (activeTrackedFloats.length > 0) {
+    updateTrackedFloatPositions(layer);
+  }
+
+  if (count <= 0) return;
+
   for (let i = 0; i < count; i++) {
     const item = pendingFloatTextQueue.items[i];
-    if (!item || !item.text) continue;
+    if (!item || (!item.text && item.tone !== 'clearheart')) continue;
 
     // 同時表示数上限を超えた古い要素を間引いてDOM肥大化を防止
     while (layer.childElementCount >= MAX_ACTIVE_FLOAT_NODES && layer.firstElementChild) {
@@ -960,21 +1006,58 @@ export function flushFloatTextQueue() {
     if (!proj.visible) continue;
 
     const el = document.createElement('div');
-    const safeTone = escapeHTML(item.tone || 'amber').replace(/[^a-z]/g, '') || 'amber';
-    el.className = `float-text tone-${safeTone}`;
+    const rawTone = String(item.tone || 'amber').toLowerCase().replace(/[^a-z]/g, '') || 'amber';
+    let cleanupMs = 920;
+    let shouldTrack = false;
+
+    if (rawTone === 'quippink') {
+      el.className = 'float-text tone-pink is-quip';
+      el.textContent = item.text;
+      cleanupMs = 2250;
+      shouldTrack = true;
+    } else if (rawTone === 'quiprose') {
+      el.className = 'float-text tone-rose is-quip';
+      el.textContent = item.text;
+      cleanupMs = 2250;
+      shouldTrack = true;
+    } else if (rawTone === 'goalpink') {
+      el.className = 'float-text tone-pink is-goal-quip';
+      el.textContent = item.text;
+      cleanupMs = 1500;
+      shouldTrack = true;
+    } else if (rawTone === 'clearheart') {
+      el.className = 'float-heart';
+      el.innerHTML = SVG_HEART;
+      cleanupMs = 1700;
+      shouldTrack = true;
+    } else {
+      const safeTone = escapeHTML(rawTone) || 'amber';
+      el.className = `float-text tone-${safeTone}`;
+      el.textContent = item.text;
+    }
+
     el.style.left = `${Math.round(proj.x)}px`;
     el.style.top = `${Math.round(proj.y)}px`;
-    el.textContent = item.text;
+
+    let trackedEntry = null;
+    if (shouldTrack) {
+      trackedEntry = { el, wx: item.wx, wy: item.wy, wz: 0.4 };
+      activeTrackedFloats.push(trackedEntry);
+    }
 
     let removed = false;
     const cleanup = () => {
       if (removed) return;
       removed = true;
+      if (trackedEntry) {
+        const idx = activeTrackedFloats.indexOf(trackedEntry);
+        if (idx !== -1) activeTrackedFloats.splice(idx, 1);
+      }
       if (el.parentNode) el.parentNode.removeChild(el);
     };
 
     el.addEventListener('animationend', cleanup, { once: true });
-    window.setTimeout(cleanup, 920);
+    window.setTimeout(cleanup, cleanupMs);
     layer.appendChild(el);
   }
 
@@ -986,6 +1069,7 @@ export function flushFloatTextQueue() {
  */
 export function clearFloatTexts() {
   clearFloatTextQueue();
+  activeTrackedFloats.length = 0;
   if (uiRefs.floatLayer) {
     uiRefs.floatLayer.innerHTML = '';
   }
@@ -1102,12 +1186,26 @@ export function updateLayout(options = {}) {
   viewportState.bottomDeckH = deckRect && deckRect.height > 0 ? Math.round(deckRect.height) : 136;
   viewportState.safeBottomPx = safeBottomMin;
 
-  // Three.js カメラ ＆ レンダラー同期（DPR 上限 MAX_DPR = 2）
+  // Three.js カメラ ＆ レンダラー同期（レンダラー/カメラ参照・サイズ・DPR 変化時のみ実行し不要な setSize を防止）
   if (world3D.renderer && world3D.camera) {
-    world3D.camera.aspect = vw / Math.max(1, vh);
-    world3D.camera.updateProjectionMatrix();
-    world3D.renderer.setPixelRatio(dpr);
-    world3D.renderer.setSize(vw, vh, false);
+    const needRendererSync =
+      rendererLayoutCache.renderer !== world3D.renderer ||
+      rendererLayoutCache.camera !== world3D.camera ||
+      rendererLayoutCache.w !== vw ||
+      rendererLayoutCache.h !== vh ||
+      rendererLayoutCache.dpr !== dpr;
+
+    if (needRendererSync) {
+      rendererLayoutCache.renderer = world3D.renderer;
+      rendererLayoutCache.camera = world3D.camera;
+      rendererLayoutCache.w = vw;
+      rendererLayoutCache.h = vh;
+      rendererLayoutCache.dpr = dpr;
+      world3D.camera.aspect = vw / Math.max(1, vh);
+      world3D.camera.updateProjectionMatrix();
+      world3D.renderer.setPixelRatio(dpr);
+      world3D.renderer.setSize(vw, vh, false);
+    }
   }
 
   if (isModalOpen) {

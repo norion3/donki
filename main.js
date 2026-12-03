@@ -1,9 +1,10 @@
 /**
  * main.js
- * @version v1.4 (Remove Stage Start Banner & Instant Dynamic Camera Fit on Stage Switch - Phase 6)
+ * @version v1.5 (8bit BGM Sync, 12.0ms Render Throttle for 120Hz Power Saving & 350ms Tap Debounce - Pattern B Phase 10)
  * @changes
- *   - 全ステージ開始時およびステージ切替時の開始バナー（説明メッセージ）表示を完全廃止（showStageBanner 呼び出しを削除し、buildActiveStageScene() 内で常に hideStageBanner() を維持）
- *   - ステージ切替直後（buildActiveStageScene() 内）に updateLayout() を実行してから snapCameraToStage() を呼び出すことで、ステージごとの高さに応じた機種非依存の動的カメラフィットを初回フレームから即時反映
+ *   - constants.js から POWER_UP_WARN_SEC をインポートし、mainLoop()・サウンドトグル・デバッグパネル一時停止・WebGL コンテキストロストへ sound.syncBgm() / sound.pauseBgm() を結線
+ *   - 12.0ms 描画専用アキュムレータ（renderAccumMs）を導入し、固定物理ステップとヒットストップ実時間減算を毎 rAF で維持しつつ 120Hz ProMotion 端末の描画を 60fps 上限へ制御して GPU 負荷・発熱を半減
+ *   - 音量（btnSound）・リスタート（btnQuickReset）・デバッグ開閉（btnDebug / btnDebugClose）ボタンの bindSafeTap デバウンスを 350ms へ統一
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -11,6 +12,7 @@
 import {
   PHYSICS_SUBSTEPS,
   PLAYER_MAX_HP,
+  POWER_UP_WARN_SEC,
   STAGE_META,
   ENABLE_DEBUG_TOOLS,
   getLoopDifficulty,
@@ -96,7 +98,7 @@ import {
 } from './input.js?v=1';
 
 /* ============================================================================
- * 1. ループ・起動制御ステート（rAF 単一保証 ＆ リザルト静止省電力）
+ * 1. ループ・起動制御ステート（rAF 単一保証 ＆ 60fps描画省電力 ＆ リザルト静止）
  * ========================================================================== */
 
 let isAppBooted = false;
@@ -106,6 +108,10 @@ let lastFrameWallMs = 0;
 let idleVisualSec = 0;
 let isGameOverModalShown = false;
 let orientationTimerId = null;
+
+/** 120Hz ProMotion 端末向け 60fps 上限描画アキュムレータ（60Hz ジッタ誤スキップ回避の 12.0ms 閾値） */
+const RENDER_MIN_INTERVAL_MS = 12.0;
+let renderAccumMs = RENDER_MIN_INTERVAL_MS;
 
 /** リスタート 2タップ確認ステート（2.5秒未入力で自動解除） */
 let isResetConfirmArmed = false;
@@ -127,6 +133,31 @@ function getNowMs() {
   return (typeof performance !== 'undefined' && typeof performance.now === 'function')
     ? performance.now()
     : Date.now();
+}
+
+/**
+ * 現在のゲーム状態・デバッグ一時停止・コンテキスト状態に応じて 8bit BGM を同期制御
+ */
+function syncCurrentBgm() {
+  const isPlaying = gameState.phase === 'playing' && !gameState.isWaitingStart;
+  const isPaused = ENABLE_DEBUG_TOOLS && isDebugPanelOpen();
+
+  if (!isPlaying || isPaused || gameState.isContextLost) {
+    if (typeof sound.pauseBgm === 'function') {
+      sound.pauseBgm();
+    }
+    return;
+  }
+
+  if (typeof sound.syncBgm === 'function') {
+    const isPower = gameState.powerTimer > 0;
+    sound.syncBgm({
+      active: true,
+      stageIndex: gameState.stageIndex,
+      isPower,
+      isPowerWarn: isPower && gameState.powerTimer <= POWER_UP_WARN_SEC
+    });
+  }
 }
 
 /* ============================================================================
@@ -203,6 +234,7 @@ function buildActiveStageScene() {
   const diff = getLoopDifficulty(gameState.loop);
 
   resetPhysicsAccumulator();
+  renderAccumMs = RENDER_MIN_INTERVAL_MS;
   resetInputState();
   clearFloatTexts();
   sound.resetRuntime();
@@ -215,6 +247,7 @@ function buildActiveStageScene() {
   updateShadowCameraFollow();
   updateHUD(true);
   hideStageBanner();
+  syncCurrentBgm();
 }
 
 /**
@@ -327,7 +360,7 @@ function jumpToDebugStage(stageIndex, loopNum) {
 }
 
 /**
- * デバッグパネルの開閉トグル（展開時は入力解放＆一時停止、閉じる際は安全再開）
+ * デバッグパネルの開閉トグル（展開時は入力解放＆一時停止＆BGM停止、閉じる際は安全再開）
  */
 function toggleDebugPanel() {
   if (!ENABLE_DEBUG_TOOLS) return;
@@ -336,25 +369,30 @@ function toggleDebugPanel() {
   if (isDebugPanelOpen()) {
     closeDebugPanel();
     resetPhysicsAccumulator();
+    renderAccumMs = RENDER_MIN_INTERVAL_MS;
     lastFrameWallMs = getNowMs();
+    syncCurrentBgm();
     return;
   }
 
   clearResetConfirm();
   resetInputState();
   resetPhysicsAccumulator();
+  if (typeof sound.pauseBgm === 'function') {
+    sound.pauseBgm();
+  }
   debugSelectedStage = clamp(Math.floor(safeFinite(gameState.stageIndex, 0)), 0, STAGE_META.length - 1);
   debugSelectedLevel = clamp(Math.floor(safeFinite(gameState.loop, 1)), 1, 5);
   openDebugPanel(debugSelectedStage, debugSelectedLevel);
 }
 
 /**
- * デバッグ用 UI へ 8イベント安全タップを接続（第2層イベント遮断）
+ * デバッグ用 UI へ 8イベント安全タップを接続（第2層イベント遮断・開閉デバウンス 350ms 統一）
  */
 function bindDebugControls() {
   if (!ENABLE_DEBUG_TOOLS) return;
 
-  bindSafeTap(uiRefs.btnDebug, toggleDebugPanel, { debounceMs: 220 });
+  bindSafeTap(uiRefs.btnDebug, toggleDebugPanel, { debounceMs: 350 });
 
   bindSafeTap(
     uiRefs.btnDebugClose,
@@ -362,9 +400,11 @@ function bindDebugControls() {
       if (!ENABLE_DEBUG_TOOLS) return;
       closeDebugPanel();
       resetPhysicsAccumulator();
+      renderAccumMs = RENDER_MIN_INTERVAL_MS;
       lastFrameWallMs = getNowMs();
+      syncCurrentBgm();
     },
-    { debounceMs: 220 }
+    { debounceMs: 350 }
   );
 
   for (let i = 0; i < uiRefs.debugStageBtns.length; i++) {
@@ -418,6 +458,8 @@ function runPhysicsSubStep(subDtSec) {
 
 /**
  * 単一 requestAnimationFrame ループ本体
+ * - 固定物理ステップ・ヒットストップ実時間減算・BGM 同期は毎 rAF で実行
+ * - 描画更新は 12.0ms アキュムレータで 60fps 上限へ制御し 120Hz 端末の重複描画負荷を半減
  * @param {number} nowMs
  */
 function mainLoop(nowMs) {
@@ -436,8 +478,11 @@ function mainLoop(nowMs) {
   const deltaMs = Math.max(0, safeNow - lastFrameWallMs);
   lastFrameWallMs = safeNow;
 
-  // デバッグパネル展開中は物理・制限時間・余韻タイマー・アニメーションを一時停止
+  // デバッグパネル展開中は物理・制限時間・余韻タイマー・アニメーション・BGM を一時停止
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
+    if (typeof sound.pauseBgm === 'function') {
+      sound.pauseBgm();
+    }
     return;
   }
 
@@ -446,23 +491,41 @@ function mainLoop(nowMs) {
     return;
   }
 
-  const visDt = clamp(deltaMs * 0.001, 0, 0.05);
-
-  // ヒットストップ中は物理進行を止め、描画のみ維持して打撃手応えを出す
+  // ヒットストップ中は実経過時間で減算しつつ物理進行を止め、60fps 上限で描画のみ維持
   if (gameState.hitstopTimer > 0) {
-    gameState.hitstopTimer = Math.max(0, gameState.hitstopTimer - visDt);
-    updateCamera(visDt * 0.35);
+    const rawDt = clamp(deltaMs * 0.001, 0, 0.05);
+    gameState.hitstopTimer = Math.max(0, gameState.hitstopTimer - rawDt);
+    renderAccumMs += deltaMs;
+    if (renderAccumMs < RENDER_MIN_INTERVAL_MS) {
+      return;
+    }
+    const hitVisDt = clamp(renderAccumMs * 0.001, 0, 0.05);
+    renderAccumMs = 0;
+    updateCamera(hitVisDt * 0.35);
     renderScene();
     return;
   }
 
+  // 60Hz 基準固定タイムステップ駆動（仮想時計 simTimeSec を実実行分のみ毎 rAF で進行）
+  if (gameState.phase === 'playing' && !gameState.isWaitingStart) {
+    stepFixedPhysics(deltaMs, runPhysicsSubStep, PHYSICS_SUBSTEPS, true);
+  }
+
+  // 8bit BGM 状態同期（ステージ・ハイパー・残り1.5秒警告・非プレイ時停止）
+  syncCurrentBgm();
+
+  // 12.0ms 描画アキュムレータによる 120Hz→60fps 描画省電力制御
+  renderAccumMs += deltaMs;
+  if (renderAccumMs < RENDER_MIN_INTERVAL_MS) {
+    return;
+  }
+  const visDt = clamp(renderAccumMs * 0.001, 0, 0.05);
+  renderAccumMs = 0;
+
   // --------------------------------------------------------------------------
-  // フェーズ別進行ディスパッチ
+  // フェーズ別ビジュアル＆余韻進行ディスパッチ
   // --------------------------------------------------------------------------
   if (gameState.phase === 'playing' && !gameState.isWaitingStart) {
-    // 60Hz 基準固定タイムステップ駆動（仮想時計 simTimeSec を実実行分のみ進行）
-    stepFixedPhysics(deltaMs, runPhysicsSubStep, PHYSICS_SUBSTEPS, true);
-
     updateStageVisuals(visDt, gameState.simTimeSec);
     updateParticles(visDt);
     updateCharacterAnimations(visDt);
@@ -546,6 +609,7 @@ function stopMainLoop() {
 function startMainLoop() {
   stopMainLoop();
   lastFrameWallMs = getNowMs();
+  renderAccumMs = RENDER_MIN_INTERVAL_MS;
   animFrameId = window.requestAnimationFrame(mainLoop);
 }
 
@@ -630,16 +694,21 @@ function bootApplication() {
     onContextLost: () => {
       stopMainLoop();
       resetInputState();
+      if (typeof sound.pauseBgm === 'function') {
+        sound.pauseBgm();
+      }
       sound.stopAllLoops();
     },
     onContextRestored: () => {
       resetPhysicsAccumulator();
+      renderAccumMs = RENDER_MIN_INTERVAL_MS;
       handleLayoutResize();
       if (stageRuntime.stageDef) {
         rebuildStageAfterContextRestore(stageRuntime.stageDef);
       }
       snapCameraToStage();
       updateShadowCameraFollow();
+      syncCurrentBgm();
       startMainLoop();
     }
   });
@@ -657,20 +726,21 @@ function bootApplication() {
     onForceReleaseInput: resetInputState
   });
 
-  // 6) UI ボタンへ 8イベント安全タップ規格を接続
+  // 6) UI ボタンへ 8イベント安全タップ規格を接続（音量・リスタートのデバウンス 350ms 統一）
   bindSafeTap(
     uiRefs.btnSound,
     () => {
       const nextOn = sound.toggle();
       syncSoundButtonUI(nextOn);
+      syncCurrentBgm();
     },
-    { debounceMs: 220 }
+    { debounceMs: 350 }
   );
 
   bindSafeTap(
     uiRefs.btnQuickReset,
     handleQuickResetTap,
-    { debounceMs: 220 }
+    { debounceMs: 350 }
   );
 
   bindSafeTap(uiRefs.btnStart, () => {

@@ -1,10 +1,13 @@
 /**
  * player_ctrl.js
- * @version v1.8 (Presentation Delegation, Unified Down-Gesture Interface & Afterglow Re-export - Plan A Phase 3)
+ * @version v1.9 (75m Elevator/Knockback Relaxation, 50m Furnace Hitbox, 35.8° Ladder Gate, Footstep SFX & Clear Heart/0.10s Quip - Pattern B Phase 8)
  * @changes
- *   - 下ボタンランダムジェスチャー・ゴール時ジェスチャーシーケンサー・ヒロイン英語ゴールメッセージ・100m 6F 自動合流および余韻アニメーション本体を presentation.js へ委譲し、物理・移動・判定へ責務を集約
- *   - 下ボタンジェスチャー制御を presentation.js の syncDownGesture() / clearDownGesture() / getActiveDownGesture() 単一窓口へ統一（player.isCrouching の二重管理ズレ防止・パンチ即時向きスナップ維持）
- *   - main.js 無変更互換のため updatePlayerGameOverAnim / updatePlayerStageClearAnim / updatePlayerRivetCollapseAnim を presentation.js から再エクスポート
+ *   - 75m 循環エレベーター着地キャッチ横猶予を +0.20 → +0.26、リフト→島フロア水平移乗の段差許容を 0.38 → 0.45 へ拡大
+ *   - オイル炉（50m 3F 中央炉等）の接触判定を 0.56×0.68 → 0.44×0.55 へ緩和
+ *   - 75m（stageDef.hasAbyss）での通常被弾ノックバックを vx=±1.8, vy=4.2 へ軽減（狭い島からの転落を大幅軽減）
+ *   - はしご吸着ゲートを absMy > 0.48 && absMy >= absMx * 0.72（35.8°・dom_ui.js ジョグドット閾値と完全同期）へ調整
+ *   - 歩行およびはしご昇降時の 0.18 秒周期足音 sound.playStep(isLadder) を追加
+ *   - triggerStageClear() にて spawnClearHeart(def) を呼び出し、scheduleHeroineGoalQuip() の遅延を 0.10 秒へ統一
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -90,6 +93,7 @@ import {
   resetGoalGestureSequence,
   resetHeroineGoalQuip,
   scheduleHeroineGoalQuip,
+  spawnClearHeart,
   initRivetReunionState
 } from './presentation.js?v=1';
 
@@ -109,6 +113,10 @@ let ladderCeilingBlockFloorIdx = -1;
 
 /** 空中ジャンプ（WalkJump）時のモデルローカル浮き相殺用 Y 視覚オフセット */
 let airVisualOffsetY = 0;
+
+/** 歩行・はしご昇降時の足音発火周期タイマー（0.18 秒間隔） */
+const STEP_SOUND_INTERVAL_SEC = 0.18;
+let stepSoundTimer = 0;
 
 /**
  * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < 0.72）にあるか判定
@@ -322,6 +330,7 @@ function warpPlayerToSafeRecovery() {
   player.fallStartY = safe.y;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
+  stepSoundTimer = 0;
 
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, 0);
@@ -359,6 +368,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
+  stepSoundTimer = 0;
 
   player.deathTargetX = findSafeDeathX(player.x, player.currentFloorIdx, knockDir || -player.facing);
   player.deathZ = 0.34;
@@ -436,18 +446,19 @@ export function hurtPlayer(knockDir = 0, options = {}) {
     return;
   }
 
-  // 残ライフあり：落下系は直前安全床へ即時復帰、通常接触はノックバック
+  // 残ライフあり：落下系は直前安全床へ即時復帰、通常接触はノックバック（75mは島転落防止のため控えめ）
   player.invulnTimer = PLAYER_INVULN_DURATION;
   gameState.shakeTimer = 0.24;
 
   if (isFallDamage || fromAbyss) {
     warpPlayerToSafeRecovery();
   } else {
+    const isAbyssStage = Boolean(stageRuntime.stageDef && stageRuntime.stageDef.hasAbyss);
     player.onLadder = null;
     player.onElevator = null;
     clearDownGesture();
-    player.vy = 5.4;
-    player.vx = (knockDir || -player.facing) * 3.4;
+    player.vy = isAbyssStage ? 4.2 : 5.4;
+    player.vx = (knockDir || -player.facing) * (isAbyssStage ? 1.8 : 3.4);
     player.grounded = false;
     player.wasFalling = false;
     player.fallStartY = player.y;
@@ -520,6 +531,7 @@ export function triggerStageClear() {
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
+  stepSoundTimer = 0;
   if (hr) {
     player.y = hr.y;
   }
@@ -528,8 +540,9 @@ export function triggerStageClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
+  spawnClearHeart(def);
   startGoalGestureSequence();
-  scheduleHeroineGoalQuip(0.25);
+  scheduleHeroineGoalQuip(0.10);
   if (world3D.bossAnim) world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
 
   gameState.afterglowTimer = AFTERGLOW_CLEAR_MS * 0.001;
@@ -589,6 +602,7 @@ export function triggerRivetCollapseClear() {
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
+  stepSoundTimer = 0;
   if (Math.abs(player.x) < 2.25) {
     player.x = player.x < 0 ? -2.95 : 2.95;
   }
@@ -611,7 +625,7 @@ export function triggerRivetCollapseClear() {
  * ========================================================================== */
 
 /**
- * 100m 抜かれた杭の 0.35 秒遅延崩落タイマーを固定物理ステップで更新
+ * 100m 抜かれた杭の遅延崩落タイマーを固定物理ステップで更新
  * @param {number} dt 秒
  */
 function updateRivetHoleDelays(dt) {
@@ -630,7 +644,7 @@ function updateRivetHoleDelays(dt) {
       }
       spawnParticles(r.x, r.y - 0.12, 0, 0xfde047, 8, 3.6);
     } else if (plugGroup) {
-      // 0.35秒間のプラグ点滅予告（視覚と物理を100%一致）
+      // 遅延崩落中のプラグ点滅予告（視覚と物理を100%一致）
       plugGroup.visible = Math.floor(r.holeDelay * 24) % 2 === 0;
     }
   }
@@ -671,7 +685,7 @@ function checkPlayerRivetPull(punchBox) {
       r.holeDelay = 0;
       applyRivetPulledVisual(r);
     } else {
-      // 1〜7本目：ボルト即消失＋床プラグ 0.35 秒遅延崩落で自爆落下を根絶
+      // 1〜7本目：ボルト即消失＋床プラグ遅延崩落で自爆落下を根絶
       r.holeOpen = false;
       r.holeDelay = RIVET_HOLE_DELAY_SEC;
       applyRivetPulledVisual(r);
@@ -762,13 +776,13 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・角度比ゲート付）
+  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・35.8°角度比ゲート付）
   // --------------------------------------------------------------------------
   if (
     !player.onLadder &&
     canJumpAndLadder &&
-    absMy > 0.42 &&
-    absMy >= absMx * 0.60 &&
+    absMy > 0.48 &&
+    absMy >= absMx * 0.72 &&
     player.vy <= 1.2
   ) {
     const ladders = stageDef.ladders;
@@ -780,7 +794,7 @@ export function updatePlayer(dt) {
       const topConnected = isLadderConnectedToTop(lad, simTimeSec);
 
       // 下から上へ登り始める
-      if (my > 0.42 && player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
+      if (my > 0.48 && player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
         player.onLadder = lad;
         player.onElevator = null;
         player.grounded = false;
@@ -794,7 +808,7 @@ export function updatePlayer(dt) {
       }
 
       // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる）
-      if (my < -0.42 && topConnected && player.y >= lad.yTop - 0.45 && player.y <= lad.yTop + 0.45) {
+      if (my < -0.48 && topConnected && player.y >= lad.yTop - 0.45 && player.y <= lad.yTop + 0.45) {
         player.onLadder = lad;
         player.onElevator = null;
         player.y = lad.yTop - 0.14;
@@ -892,6 +906,19 @@ export function updatePlayer(dt) {
       player.fallStartY = landY;
       player.facing = mx > 0 ? 1 : -1;
       tryRecordCurrentSafePoint(stageDef);
+    }
+
+    // はしご昇降時の 0.18 秒周期足音
+    if (player.onLadder && absMy > 0.15) {
+      stepSoundTimer -= safeDt;
+      if (stepSoundTimer <= 0) {
+        stepSoundTimer = STEP_SOUND_INTERVAL_SEC;
+        if (typeof sound.playStep === 'function') {
+          sound.playStep(true);
+        }
+      }
+    } else {
+      stepSoundTimer = Math.min(stepSoundTimer, 0.04);
     }
 
     if (world3D.playerGroup) {
@@ -1069,10 +1096,10 @@ export function updatePlayer(dt) {
         player.currentFloorIdx === i &&
         Math.abs(player.y - floorY) < 0.46;
 
-      // エレベーターから隣接島フロアへのスムーズな水平移乗
+      // エレベーターから隣接島フロアへのスムーズな水平移乗（段差許容 0.45）
       const steppingOffElevToFloor =
         Boolean(ridingElev) &&
-        Math.abs(player.y - floorY) < 0.38 &&
+        Math.abs(player.y - floorY) < 0.45 &&
         Math.abs(player.x - ridingElev.x) > ridingElev.halfWidth * 0.75;
 
       const fallingOntoFloor =
@@ -1108,14 +1135,14 @@ export function updatePlayer(dt) {
     }
 
     // ------------------------------------------------------------------------
-    // 4) 75m 循環エレベーター着地キャッチ判定（クッション着地・落下ダメージ無効）
+    // 4) 75m 循環エレベーター着地キャッチ判定（クッション着地・落下ダメージ無効・横猶予 +0.26）
     // ------------------------------------------------------------------------
     if (!landedOnSolidFloor && !ridingElev && stageRuntime.elevatorPlatforms.length > 0 && player.vy <= 0) {
       const plats = stageRuntime.elevatorPlatforms;
       for (let i = 0; i < plats.length; i++) {
         const plat = plats[i];
         if (Math.abs(plat.y - plat.prevY) > 1.8) continue;
-        if (Math.abs(player.x - plat.x) > plat.halfWidth + 0.20) continue;
+        if (Math.abs(player.x - plat.x) > plat.halfWidth + 0.26) continue;
 
         if (prevY >= plat.prevY - 0.26 && player.y <= plat.y + 0.16) {
           player.y = plat.y;
@@ -1177,6 +1204,19 @@ export function updatePlayer(dt) {
       clearDownGesture();
     }
 
+    // 通常歩行時の 0.18 秒周期足音
+    if (player.grounded && !player.isCrouching && Math.abs(player.vx) > 0.55) {
+      stepSoundTimer -= safeDt;
+      if (stepSoundTimer <= 0) {
+        stepSoundTimer = STEP_SOUND_INTERVAL_SEC;
+        if (typeof sound.playStep === 'function') {
+          sound.playStep(false);
+        }
+      }
+    } else {
+      stepSoundTimer = Math.min(stepSoundTimer, 0.04);
+    }
+
     // 向き・アニメーション更新（ジェスチャー中はカメラ正面へ回転）
     const activeGesture = getActiveDownGesture();
     const targetRotY = (player.isCrouching && activeGesture !== null)
@@ -1202,7 +1242,7 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期（残り 2.0 秒専用点滅）
+  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期（残り警告専用点滅）
   // --------------------------------------------------------------------------
   const targetZ = player.onLadder ? 1.24 : 0;
   player.z = expLerp(safeFinite(player.z, 0), targetZ, 22, safeDt);
@@ -1241,11 +1281,11 @@ export function updatePlayer(dt) {
   if (gameState.phase !== 'playing') return;
 
   // --------------------------------------------------------------------------
-  // 8) オイル炉（炎）接触チェック（25m 1F左端 / 50m 3F中央）
+  // 8) オイル炉（炎）接触チェック（25m 1F左端 / 50m 3F中央：判定 0.44×0.55）
   // --------------------------------------------------------------------------
   for (let i = 0; i < stageDef.furnaces.length; i++) {
     const fn = stageDef.furnaces[i];
-    if (Math.abs(player.x - fn.x) < 0.56 && Math.abs((player.y + 0.45) - (fn.y + 0.65)) < 0.68) {
+    if (Math.abs(player.x - fn.x) < 0.44 && Math.abs((player.y + 0.45) - (fn.y + 0.65)) < 0.55) {
       if (isPower) {
         // ハイパー中：ノーダメージ＋控えめな押し戻し（25m 1F左端炉は必ず右 +1）
         const pushDir = fn.x < -3.5 ? 1 : (player.x < fn.x ? -1 : 1);

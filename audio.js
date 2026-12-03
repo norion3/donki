@@ -1,13 +1,11 @@
 /**
  * audio.js
- * @version v1.0 (Pure Web Audio API Dynamic Synth Engine - Phase 4)
+ * @version v1.1 (8bit Arcade BGM Engine, Footsteps & Jack/Boss Pitch-Slide SFX - Pattern B Phase 3)
  * @changes
- *   - Tone.js を完全撤廃し、外部音声ファイルゼロの Pure Web Audio API 動的波形合成エンジンを実装
- *   - 起動時デフォルト音量 OFF・ユーザー操作同期スタック内ハード初期化（1サンプル無音アンロック＋DynamicsCompressor＋iPhone帯域ローパス）を実装
- *   - suspended / interrupted 状態での通常発音完全遮断（復帰時爆音・ノード滞留防止）を実装
- *   - iOS WebKit 5経路自動復旧（visibilitychange/pagehide/blur・onstatechange・ゾンビcurrentTime監視・2段キャプチャ先行リカバリ・300msグレース期間）を実装
- *   - 15ms線形フェードミュート・種別スロットリング・ペア別クールダウン（200件上限自動パージ）・連続密度指数減衰・主役優先ダッキング・ノード自動disconnectを実装
- *   - 全14種SE（ジャンプ・パンチ・タル着地・粉砕・鉄カン・踏みつけ・ボーナス・ハイパー電池・ダメージ・落下・杭抜き・コンベア反転警告・ステージクリア・ゲームオーバー）を実装
+ *   - Web Audio Lookahead スケジューラ（40ms 刻み・120ms 先読み・バックグラウンド復帰バースト防止ガード＆非表示自動停止付）による完全オリジナル 8bit BGM エンジン（25m / 50m / 75m / 100m の4ステージ別低音ベース主体アレンジ ＋ ハイパー専用高速曲 168 BPM ＋ 残り 1.5秒警告変化）および syncBgm() / pauseBgm() を追加
+ *   - 歩行・はしご昇降用のリズミカルな足音 playStep(isLadder) を追加
+ *   - 75m バウンドジャッキ跳躍音 playJackBounce(sourceKey)・右端落下ピッチスライド音 playJackDrop()・100m ボス大墜落ピッチスライド音 playBossFall() を追加
+ *   - クリア（playClear）およびゲームオーバー（playGameOver）再生時に BGM を即停止してファンファーレを優先するよう連動
  *
  * Tier 1 基盤モジュール：GRAVITY iOS WebKit 最適化 Pure Web Audio API 動的音響エンジン
  */
@@ -41,6 +39,14 @@ const DENSITY_DECAY_MS = 450;
 /** 主役音発生後の脇役音ダッキング係数 */
 const DUCKING_GAIN_MUL = 0.35;
 
+/** 8bit BGM Lookahead スケジューラ定数（バックグラウンド復帰バースト防止ガード付） */
+const BGM_SCHEDULER_TICK_MS = 40;
+const BGM_LOOKAHEAD_SEC = 0.12;
+const BGM_CATCHUP_THRESHOLD_SEC = 0.15;
+const BGM_CATCHUP_SNAP_SEC = 0.04;
+const BGM_WARN_TEMPO_MUL = 1.08;
+const BGM_WARN_PITCH_MUL = 1.059463; // 半音上げ予告（2^(1/12)）
+
 /** 種別最小発音間隔（ms） */
 const MIN_INTERVAL_MS = Object.freeze({
   jump: 60,
@@ -56,11 +62,103 @@ const MIN_INTERVAL_MS = Object.freeze({
   rivetPull: 70,
   conveyorWarn: 110,
   clear: 200,
-  gameOver: 200
+  gameOver: 200,
+  step: 90,
+  jackBounce: 55,
+  jackDrop: 140,
+  bossFall: 260
+});
+
+/**
+ * 完全オリジナル 1981年アーケード風 8bit BGM シーケンス定義（8分音符×16ステップ）
+ * - 通常4面は「余白のある低音ベース・オスティナート主体＋控えめな矩形波モチーフ」
+ * - ハイパー専用曲は 168 BPM の高揚感あるアップテンポ・ドライブ構成
+ */
+const BGM_TRACKS = Object.freeze({
+  // 25m IRON GIRDERS（132 BPM：半音階を交えた不穏で軽快なウォーキングベース＋控えめモチーフ）
+  stage_0: Object.freeze({
+    bpm: 132,
+    bassGain: 0.09,
+    leadGain: 0.048,
+    bassType: 'triangle',
+    leadType: 'square',
+    bass: Object.freeze([
+      164.81, 0, 196.00, 207.65, 220.00, 0, 196.00, 0,
+      164.81, 0, 174.61, 185.00, 196.00, 0, 185.00, 0
+    ]),
+    lead: Object.freeze([
+      0, 0, 0, 0, 440.00, 0, 392.00, 0,
+      0, 0, 0, 0, 493.88, 0, 392.00, 0
+    ])
+  }),
+  // 50m CONVEYOR FACTORY（134 BPM：機械的シンコペーションの反復ベース＋工場ビープモチーフ）
+  stage_1: Object.freeze({
+    bpm: 134,
+    bassGain: 0.09,
+    leadGain: 0.048,
+    bassType: 'triangle',
+    leadType: 'square',
+    bass: Object.freeze([
+      174.61, 0, 220.00, 0, 174.61, 207.65, 220.00, 0,
+      196.00, 0, 233.08, 0, 220.00, 0, 174.61, 0
+    ]),
+    lead: Object.freeze([
+      0, 0, 523.25, 0, 0, 0, 440.00, 0,
+      0, 0, 587.33, 0, 0, 523.25, 0, 0
+    ])
+  }),
+  // 75m ELEVATOR SHAFT（130 BPM：昇降アルペジオ＋弾むエレベーターベース）
+  stage_2: Object.freeze({
+    bpm: 130,
+    bassGain: 0.09,
+    leadGain: 0.048,
+    bassType: 'triangle',
+    leadType: 'square',
+    bass: Object.freeze([
+      196.00, 0, 246.94, 0, 293.66, 0, 246.94, 0,
+      220.00, 0, 261.63, 0, 293.66, 0, 220.00, 0
+    ]),
+    lead: Object.freeze([
+      0, 0, 0, 392.00, 0, 493.88, 0, 0,
+      0, 0, 0, 440.00, 0, 392.00, 0, 0
+    ])
+  }),
+  // 100m RIVET TOWER（140 BPM：最終決戦の切迫マイナーリフ＋細かいパルスリズム）
+  stage_3: Object.freeze({
+    bpm: 140,
+    bassGain: 0.092,
+    leadGain: 0.050,
+    bassType: 'triangle',
+    leadType: 'square',
+    bass: Object.freeze([
+      220.00, 220.00, 0, 233.08, 261.63, 0, 233.08, 0,
+      220.00, 0, 196.00, 220.00, 293.66, 0, 261.63, 0
+    ]),
+    lead: Object.freeze([
+      0, 0, 523.25, 0, 0, 493.88, 0, 0,
+      440.00, 0, 0, 0, 587.33, 0, 523.25, 0
+    ])
+  }),
+  // HYPER POWER（168 BPM：高揚感のある高速専用ループ・残り1.5秒でピッチ＆テンポ上昇）
+  hyper: Object.freeze({
+    bpm: 168,
+    bassGain: 0.095,
+    leadGain: 0.055,
+    bassType: 'triangle',
+    leadType: 'square',
+    bass: Object.freeze([
+      261.63, 0, 329.63, 0, 392.00, 0, 329.63, 0,
+      293.66, 0, 349.23, 0, 392.00, 0, 329.63, 0
+    ]),
+    lead: Object.freeze([
+      523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 587.33,
+      587.33, 698.46, 880.00, 698.46, 783.99, 659.25, 587.33, 659.25
+    ])
+  })
 });
 
 /* ============================================================================
- * 2. 内部ステート（単一 AudioContext ＆ 5経路復旧監視）
+ * 2. 内部ステート（単一 AudioContext ＆ 5経路復旧監視 ＆ BGM スケジューラ）
  * ========================================================================== */
 
 let audioCtx = null;
@@ -86,9 +184,22 @@ const pairCooldownMap = new Map();
 let collisionDensity = 0;
 let lastDensityWallMs = 0;
 let duckingUntilWallMs = 0;
+let stepParity = 0;
 
 /** 持続ループ管理用セット（拡張・離脱時一括停止用） */
 const activeLoopHandles = new Set();
+
+/** 8bit BGM スケジューラ内部ステート */
+const bgmState = {
+  desiredActive: false,
+  stageIndex: 0,
+  isPower: false,
+  isPowerWarn: false,
+  currentTrackKey: null,
+  stepIndex: 0,
+  nextNoteTime: 0,
+  timerId: null
+};
 
 /** 外部リスナー多重登録防止フラグ */
 let recoveryListenersBound = false;
@@ -292,6 +403,162 @@ function scheduleNoise(ctx, dest, opts) {
   src.onended = createDisconnectHandler(nodes);
   src.start(startTime);
   src.stop(startTime + duration + 0.012);
+}
+
+/* ============================================================================
+ * 3.5 8bit オリジナル BGM Lookahead スケジューラ（4面別＋ハイパー専用曲）
+ * ========================================================================== */
+
+/**
+ * BGM スケジューラタイマーを安全停止する内部ヘルパー
+ * @param {boolean} [resetDesired=false] true で再生希望フラグも降ろす
+ */
+function stopBgmScheduler(resetDesired = false) {
+  if (bgmState.timerId !== null && typeof window !== 'undefined') {
+    window.clearInterval(bgmState.timerId);
+    bgmState.timerId = null;
+  }
+  activeLoopHandles.delete(bgmLoopHandle);
+  bgmState.nextNoteTime = 0;
+  if (resetDesired) {
+    bgmState.desiredActive = false;
+  }
+}
+
+/** activeLoopHandles 登録用ハンドル（離脱・ミュート・コンテキスト再構築時に自動停止） */
+const bgmLoopHandle = Object.freeze({
+  stop() {
+    stopBgmScheduler(false);
+  }
+});
+
+/**
+ * 1ステップ分の 8bit BGM ノートを Web Audio クロックへ先行予約
+ * @param {AudioContext} ctx
+ * @param {AudioNode} dest
+ * @param {object} track
+ * @param {number} stepIdx
+ * @param {number} noteTime
+ * @param {number} stepDur
+ * @param {boolean} isWarn
+ */
+function scheduleBgmStep(ctx, dest, track, stepIdx, noteTime, stepDur, isWarn) {
+  const pitchMul = isWarn ? BGM_WARN_PITCH_MUL : 1.0;
+  const duckScale = Math.max(0.45, getSupportDuckingScale());
+
+  const bassFreq = track.bass[stepIdx] || 0;
+  if (bassFreq > 0) {
+    scheduleTone(ctx, dest, {
+      type: track.bassType || 'triangle',
+      freq: bassFreq * pitchMul,
+      endFreq: bassFreq * pitchMul,
+      duration: Math.max(0.05, stepDur * 0.72),
+      attack: 0.005,
+      gain: track.bassGain * duckScale,
+      filterFreq: 1450,
+      startTime: noteTime
+    });
+  }
+
+  const leadFreq = track.lead[stepIdx] || 0;
+  if (leadFreq > 0) {
+    scheduleTone(ctx, dest, {
+      type: track.leadType || 'square',
+      freq: leadFreq * pitchMul,
+      endFreq: leadFreq * pitchMul,
+      duration: Math.max(0.045, stepDur * (bgmState.isPower ? 0.58 : 0.64)),
+      attack: 0.004,
+      gain: track.leadGain * duckScale,
+      filterFreq: 2100,
+      startTime: noteTime
+    });
+  }
+}
+
+/**
+ * 40ms 周期の Lookahead スケジューラ本体（バックグラウンド復帰バースト防止ガード付）
+ */
+function tickBgmScheduler() {
+  if (!bgmState.desiredActive || !soundEnabled || (typeof document !== 'undefined' && document.hidden)) {
+    stopBgmScheduler(false);
+    return;
+  }
+
+  const a = getPlayableAudio();
+  if (!a) {
+    stopBgmScheduler(false);
+    return;
+  }
+
+  const trackKey = bgmState.isPower ? 'hyper' : `stage_${bgmState.stageIndex}`;
+  const track = BGM_TRACKS[trackKey] || BGM_TRACKS.stage_0;
+  const isWarn = bgmState.isPower && bgmState.isPowerWarn;
+  const effectiveBpm = track.bpm * (isWarn ? BGM_WARN_TEMPO_MUL : 1.0);
+  const stepDur = (60.0 / effectiveBpm) * 0.5; // 8分音符ステップ
+
+  const now = a.ctx.currentTime;
+  // iOS バックグラウンド復帰時の遅延溜め込み同時発音（爆音バースト）を物理遮断
+  if (!Number.isFinite(bgmState.nextNoteTime) || bgmState.nextNoteTime < now - BGM_CATCHUP_THRESHOLD_SEC) {
+    bgmState.nextNoteTime = now + BGM_CATCHUP_SNAP_SEC;
+  }
+
+  let guardSteps = 0;
+  while (bgmState.nextNoteTime < now + BGM_LOOKAHEAD_SEC && guardSteps < 4) {
+    const stepLen = track.bass.length;
+    const idx = ((bgmState.stepIndex % stepLen) + stepLen) % stepLen;
+    scheduleBgmStep(a.ctx, a.dest, track, idx, bgmState.nextNoteTime, stepDur, isWarn);
+    bgmState.stepIndex = (idx + 1) % stepLen;
+    bgmState.nextNoteTime += stepDur;
+    guardSteps += 1;
+  }
+}
+
+/**
+ * 8bit BGM を即座に一時停止・解放する（デバッグ一時停止・クリア・ゲームオーバー用）
+ */
+export function pauseBgm() {
+  stopBgmScheduler(true);
+}
+
+/**
+ * プレイ状態に応じて 8bit BGM（4面別アレンジ／ハイパー専用曲／残り1.5秒警告）を同期制御する
+ * @param {{active?: boolean, stageIndex?: number, isPower?: boolean, isPowerWarn?: boolean}} [opts]
+ */
+export function syncBgm(opts = {}) {
+  const active = Boolean(opts && opts.active);
+  const stageIdx = clamp(Math.floor(safeFinite(opts && opts.stageIndex, 0)), 0, 3);
+  const isPower = Boolean(opts && opts.isPower);
+  const isPowerWarn = Boolean(opts && opts.isPowerWarn);
+
+  bgmState.desiredActive = active;
+  bgmState.stageIndex = stageIdx;
+  bgmState.isPower = isPower;
+  bgmState.isPowerWarn = isPowerWarn;
+
+  if (!active || !soundEnabled || (typeof document !== 'undefined' && document.hidden)) {
+    stopBgmScheduler(false);
+    return;
+  }
+
+  const a = getPlayableAudio();
+  if (!a) {
+    stopBgmScheduler(false);
+    return;
+  }
+
+  const nextTrackKey = isPower ? 'hyper' : `stage_${stageIdx}`;
+  if (bgmState.currentTrackKey !== nextTrackKey) {
+    bgmState.currentTrackKey = nextTrackKey;
+    bgmState.stepIndex = 0;
+    bgmState.nextNoteTime = a.ctx.currentTime + 0.03;
+  }
+
+  if (bgmState.timerId === null && typeof window !== 'undefined') {
+    bgmState.nextNoteTime = a.ctx.currentTime + BGM_CATCHUP_SNAP_SEC;
+    activeLoopHandles.add(bgmLoopHandle);
+    bgmState.timerId = window.setInterval(tickBgmScheduler, BGM_SCHEDULER_TICK_MS);
+    tickBgmScheduler();
+  }
 }
 
 /* ============================================================================
@@ -703,13 +970,17 @@ export function toggleSound() {
  */
 export function resetAudioRuntime() {
   stopAllLoops();
+  bgmState.currentTrackKey = null;
+  bgmState.stepIndex = 0;
+  bgmState.nextNoteTime = 0;
   pairCooldownMap.clear();
   collisionDensity = 0;
   duckingUntilWallMs = 0;
+  stepParity = 0;
 }
 
 /* ============================================================================
- * 7. 全14種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
+ * 7. 全18種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
  * ========================================================================== */
 
 /** 1) ジャンプ */
@@ -843,8 +1114,9 @@ export function playConveyorWarn() {
   scheduleTone(a.ctx, a.dest, { type: 'square', freq: 466.16, endFreq: 466.16, duration: 0.065, gain: 0.11 * mul, filterFreq: 1700, startTime: t + 0.075 });
 }
 
-/** 13) ステージクリア／周回クリアファンファーレ（主役音） */
+/** 13) ステージクリア／周回クリアファンファーレ（主役音・BGM即停止） */
 export function playClear(isLoopClear = false) {
+  pauseBgm();
   const a = getPlayableAudio();
   if (!a || !allowByTypeInterval('clear')) return;
   triggerLeadDucking(360);
@@ -881,8 +1153,9 @@ export function playClear(isLoopClear = false) {
   }
 }
 
-/** 14) ゲームオーバー終幕音（主役音） */
+/** 14) ゲームオーバー終幕音（主役音・BGM即停止） */
 export function playGameOver() {
+  pauseBgm();
   const a = getPlayableAudio();
   if (!a || !allowByTypeInterval('gameOver')) return;
   triggerLeadDucking(360);
@@ -906,6 +1179,113 @@ export function playGameOver() {
   }
 }
 
+/** 15) 歩行・はしご昇降のリズミカル足音（脇役音・ダッキング対象） */
+export function playStep(isLadder = false) {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('step')) return;
+  const t = a.ctx.currentTime;
+  const mul = getSupportDuckingScale();
+  stepParity = (stepParity + 1) & 1;
+
+  if (isLadder) {
+    const f = stepParity === 0 ? 310 : 370;
+    scheduleTone(a.ctx, a.dest, {
+      type: 'triangle',
+      freq: f,
+      endFreq: f * 1.16,
+      duration: 0.036,
+      attack: 0.003,
+      gain: 0.048 * mul,
+      filterFreq: 1650,
+      startTime: t
+    });
+  } else {
+    const f = stepParity === 0 ? 195 : 228;
+    scheduleTone(a.ctx, a.dest, {
+      type: 'triangle',
+      freq: f,
+      endFreq: f * 0.82,
+      duration: 0.038,
+      attack: 0.003,
+      gain: 0.045 * mul,
+      filterFreq: 1200,
+      startTime: t
+    });
+  }
+}
+
+/** 16) 75m バウンドジャッキ跳躍バネ音（脇役音・個体別クールダウン＆ダッキング対応） */
+export function playJackBounce(sourceKey = null) {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('jackBounce') || !allowByPairCooldown(sourceKey, 260)) return;
+  const t = a.ctx.currentTime;
+  const mul = computeDensityGainScale() * getSupportDuckingScale();
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 245,
+    endFreq: 570,
+    duration: 0.095,
+    attack: 0.003,
+    gain: 0.15 * mul,
+    filterFreq: 1900,
+    startTime: t
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'sine',
+    freq: 460,
+    endFreq: 720,
+    duration: 0.07,
+    attack: 0.003,
+    gain: 0.08 * mul,
+    startTime: t + 0.015
+  });
+}
+
+/** 17) 75m バウンドジャッキ右端落下ピッチスライド音（脇役音・聴覚ガイド兼用） */
+export function playJackDrop() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('jackDrop')) return;
+  const t = a.ctx.currentTime;
+  const mul = getSupportDuckingScale();
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 740,
+    endFreq: 210,
+    duration: 0.26,
+    attack: 0.004,
+    gain: 0.14 * mul,
+    filterFreq: 2000,
+    startTime: t
+  });
+}
+
+/** 18) 100m ボス大墜落ピッチスライド音（主役音） */
+export function playBossFall() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('bossFall')) return;
+  triggerLeadDucking(420);
+  const t = a.ctx.currentTime;
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 680,
+    endFreq: 145,
+    duration: 0.78,
+    attack: 0.006,
+    gain: 0.22,
+    filterFreq: 1950,
+    startTime: t
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'sine',
+    freq: 510,
+    endFreq: 120,
+    duration: 0.74,
+    attack: 0.006,
+    gain: 0.12,
+    startTime: t + 0.02
+  });
+}
+
 /* ============================================================================
  * 8. 統合オブジェクトエクスポート（既存呼び出し規約との親和性確保）
  * ========================================================================== */
@@ -917,6 +1297,8 @@ export const sound = Object.freeze({
   bindRecovery: bindAudioRecoveryEvents,
   stopAllLoops,
   resetRuntime: resetAudioRuntime,
+  syncBgm,
+  pauseBgm,
   playJump,
   playPunch,
   playBarrelDrop,
@@ -930,5 +1312,9 @@ export const sound = Object.freeze({
   playRivetPull,
   playConveyorWarn,
   playClear,
-  playGameOver
+  playGameOver,
+  playStep,
+  playJackBounce,
+  playJackDrop,
+  playBossFall
 });

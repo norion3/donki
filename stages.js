@@ -1,10 +1,9 @@
 /**
  * stages.js
- * @version v1.3 (Floating Hyper Battery Placement & Crate Normalization - Phase 2)
+ * @version v1.4 (75m Elevator Speed/Width & Bouncing Jack Calibration - Pattern B Phase 2)
  * @changes
- *   - constants.js から FLOATING_BATTERY_Y_OFFSET をインポートし、finalizeStageDef() にて各ステージの空中ハイパー電池配列（batteries）の基準高さ y = getFloorY(fl, x) + FLOATING_BATTERY_Y_OFFSET を事前算出して凍結するよう追加
- *   - 全4ステージの既存木箱（crates）は配置・数を維持したまま hasBattery: false へ統一
- *   - 全4ステージへ非干渉・主導線配置の空中ハイパー電池（batteries：各2個・計8箇所）を追加（25m: 2F x=+2.80 / 5F x=-1.60、50m: 2F x=+1.25 / 4F x=+1.60、75m: L2 x=-3.40 / 5F x=+3.45、100m: 2F x=-3.00 / 5F x=+1.65）
+ *   - 75m（STAGE_75M）の循環エレベーター（elev_left / elev_right）の速度を 1.70 から 1.15 u/s へ、幅 width を 1.35 から 1.56（半幅 0.78・左右クリアランス確保）へ緩和調整
+ *   - 75m（STAGE_75M）のバウンドジャッキ発射設定（jackSpawner）の横速度 speed を 3.15 から 2.50 へ、跳躍初速 bounceVy を 6.4 から 6.6（6F鉄骨下面との安全隙間確保版）へ緩和調整
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -407,17 +406,17 @@ const STAGE_75M = finalizeStageDef({
   furnaces: [],
   elevators: [
     // 左上昇リフト系統
-    { id: 'elev_left',  x: -1.75, width: 1.35, yMin: -0.4, yMax: 10.3, dir:  1, speed: 1.70, platformCount: 3, color: 0x38bdf8 },
+    { id: 'elev_left',  x: -1.75, width: 1.56, yMin: -0.4, yMax: 10.3, dir:  1, speed: 1.15, platformCount: 3, color: 0x38bdf8 },
     // 右下降リフト系統
-    { id: 'elev_right', x:  1.75, width: 1.35, yMin: -0.4, yMax: 10.3, dir: -1, speed: 1.70, platformCount: 3, color: 0xf472b6 }
+    { id: 'elev_right', x:  1.75, width: 1.56, yMin: -0.4, yMax: 10.3, dir: -1, speed: 1.15, platformCount: 3, color: 0xf472b6 }
   ],
   rivets: [],
   conveyorCans: [],
   jackSpawner: Object.freeze({
     floorIdx: 9,
     startX: -2.9,
-    speed: 3.15,
-    bounceVy: 6.4,
+    speed: 2.50,
+    bounceVy: 6.6,
     dropEdgeX: 4.85
   }),
   fireballConfig: {

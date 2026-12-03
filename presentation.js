@@ -1,12 +1,11 @@
 /**
  * presentation.js
- * @version v1.0 (Unified Shuffle-Bag, Gestures, Ambient/Goal Quips, Afterglow & 100m 6F Auto-Reunion - Plan A Phase 1)
+ * @version v1.1 (Quip & Goal-Quip Dedicated Tones, 0.10s Goal Quip Delay & Clear SVG Heart - Pattern B Phase 6)
  * @changes
- *   - 境界連続禁止付きシャッフルバッグ（drawFromShuffleBag）を単一実装へ統合し、下ボタン・ゴール演出・ゴール台詞・プレイ中ボス＆ヒロイン台詞の5バッグをセッション中永続保持
- *   - 下ボタンランダムジェスチャー（syncDownGesture / clearDownGesture / getActiveDownGesture）を player.isCrouching と単一窓口で一元管理し、二重管理ズレを根絶
- *   - ゴール時ランダムジェスチャーシーケンサー（単独3種＋2段コンボ4種・実在クリップ動的フィルタ）、ヒロイン英語ゴールメッセージ（6種・0.25秒遅延）、プレイ中のボス＆ヒロイン英語セリフ（共有クールダウン時計・内側自動オフセット）を集約
- *   - ゲームオーバー余韻・ステージクリア余韻・100m 杭全抜き崩落後の 6F 自動合流（3次ベジェ中央吹き抜け＋手前 Z アーク）を player_ctrl.js から分離集約
- *   - main.js 無変更でリスタート／ステージ切替／デバッグワープ時の演出残留を 0 件にする自己修復ステートガード（ensureLifecycleSync）を搭載
+ *   - プレイ中のヒロイン＆巨大ボスの英語セリフ出力トーンを専用滞在スタイル用の 'quippink' / 'quiprose' へ切替
+ *   - ゴール時のヒロイン英語メッセージを遅延 0.10 秒＋専用トーン 'goalpink' へ変更（100m 6F 自動合流着地時の呼び出しも 0.10 秒へ統一しクリア余韻内のブツ切りを防止）
+ *   - ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央へ自前 SVG ハート（非空テキスト 'HEART'＋トーン 'clearheart'）を予約表示する spawnClearHeart() を追加
+ *   - bossCtrl インポートを保持し、既存の永続シャッフルバッグ・自己修復ライフサイクルガード・余韻演出の挙動を維持
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -405,7 +404,7 @@ export function syncDownGesture(wantGesture) {
 }
 
 /* ============================================================================
- * 5. ゴール時ジェスチャーシーケンサー ＆ ヒロイン英語ゴールメッセージ
+ * 5. ゴール時ジェスチャーシーケンサー ＆ ヒロイン英語ゴールメッセージ ＆ クリアハート
  * ========================================================================== */
 
 /**
@@ -454,12 +453,30 @@ export function resetHeroineGoalQuip() {
 
 /**
  * ゴール時のヒロイン短い英語メッセージを遅延予約
- * @param {number} [delaySec=0.25]
+ * @param {number} [delaySec=0.10]
  */
-export function scheduleHeroineGoalQuip(delaySec = 0.25) {
+export function scheduleHeroineGoalQuip(delaySec = 0.10) {
   ensureLifecycleSync();
   heroineGoalQuipState.pending = true;
-  heroineGoalQuipState.delayTimer = Math.max(0, safeFinite(delaySec, 0.25));
+  heroineGoalQuipState.delayTimer = Math.max(0, safeFinite(delaySec, 0.10));
+}
+
+/**
+ * ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央へ自前 SVG ハートを表示予約する
+ * @param {object|null} [stageDef]
+ */
+export function spawnClearHeart(stageDef = stageRuntime.stageDef) {
+  ensureLifecycleSync();
+  const def = stageDef || stageRuntime.stageDef;
+  const hr = def ? def.heroine : null;
+  if (!hr) return;
+
+  const targetPX = safeFinite(hr.clearPlayerX, hr.x - 0.85);
+  const targetFX = safeFinite(hr.clearFriendX, hr.x + 0.25);
+  const midX = (targetPX + targetFX) * 0.5;
+  const heartY = safeFinite(hr.y, 14.85) + 0.35;
+
+  enqueueFloatText(midX, heartY, 'HEART', 'clearheart');
 }
 
 /**
@@ -481,7 +498,7 @@ function updateHeroineGoalQuip(dt) {
 
   const qx = hr.x > 1.2 ? hr.x - 1.35 : hr.x + 1.25;
   const qy = hr.y + 0.58;
-  enqueueFloatText(qx, qy, phrase, 'pink');
+  enqueueFloatText(qx, qy, phrase, 'goalpink');
 }
 
 /**
@@ -577,7 +594,7 @@ function emitBossQuipInternal(stageDef) {
   const by = safeFinite(bossCtrl.y, 11.9);
   const bqX = bx < -1.5 ? bx + 1.30 : (bx > 1.5 ? bx - 1.30 : bx);
   const bqY = by + 1.05;
-  enqueueFloatText(bqX, bqY, phrase, 'rose');
+  enqueueFloatText(bqX, bqY, phrase, 'quiprose');
   return true;
 }
 
@@ -636,7 +653,7 @@ export function updateAmbientQuips(dt, stageDef) {
     const hqY = hry - 0.15;
     const phrase = drawFromShuffleBag(heroineAmbientQuipBagState, HEROINE_AMBIENT_QUIPS);
     if (phrase) {
-      enqueueFloatText(hqX, hqY, phrase, 'pink');
+      enqueueFloatText(hqX, hqY, phrase, 'quippink');
     }
     return;
   }
@@ -876,8 +893,9 @@ export function updatePlayerRivetCollapseAnim(dt) {
       spawnParticles(fxX, fxY, 0.1, 0xf472b6, 18, 5.6);
       spawnParticles(fxX, fxY, 0.1, 0xfacc15, 16, 5.6);
 
+      spawnClearHeart(stageDef);
       startGoalGestureSequence();
-      scheduleHeroineGoalQuip(0.25);
+      scheduleHeroineGoalQuip(0.10);
     }
     return;
   }

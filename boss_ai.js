@@ -1,10 +1,8 @@
 /**
  * boss_ai.js
- * @version v1.0 (Stage Boss AI & 100m Collapse Animation Module - Plan A Phase 2)
+ * @version v1.1 (100m Boss Collapse Fall Whistle SFX - Pattern B Phase 7)
  * @changes
- *   - entity.js (v1.5) から全4ステージ固有の巨大ボス行動（25m タル投下 updateBossBarrelThrower / 50m・100m 巡回 updateBossPatrol / 75m バウンドジャッキ発射 updateBossJackThrower / 統合ディスパッチャ updateBoss）を分離独立
- *   - 100m 全8本杭抜き後のボス大墜落＆着地衝撃演出（updateBossCollapseAnim）を分離独立
- *   - diff.bossThrowTempo による投下テンポ連動および bossCtrl.heldMesh の removeEntityMesh() 解放を含め、v1.5 と挙動 100% 等価で移行（Tier 1・Tier 2 のみ依存・循環参照ゼロ）
+ *   - updateBossCollapseAnim() の collapseDelay 終了直後（墜落開始瞬間）に sound.playBossFall() を 1 回のみ発火する演出を追加（周回・途中リスタートでも確実に再発火する自己リセットフラグ付）
  *
  * Tier 3A ボスAIモジュール：全4ステージの巨大ボス行動・100m大墜落演出管理
  */
@@ -38,6 +36,9 @@ import {
 import {
   expLerpAngle
 } from './physics.js?v=1';
+
+/** 100m ボス墜落開始音（playBossFall）の1回限定発火ガード */
+let bossFallSoundPlayed = false;
 
 /* ============================================================================
  * 1. 巨大ボス AI ＆ 全4ステージ固有行動（タル投下 / 巡回 / ジャッキ投下 / 杭防衛）
@@ -270,6 +271,7 @@ export function updateBossCollapseAnim(dt) {
   if (!world3D.bossGroup) return;
 
   if (bossCtrl.collapseDelay > 0) {
+    bossFallSoundPlayed = false;
     bossCtrl.collapseDelay = Math.max(0, bossCtrl.collapseDelay - safeDt);
     // 墜落直前のガタガタ震え
     const jitter = Math.sin(gameState.simTimeSec * 45.0) * 0.09;
@@ -278,6 +280,13 @@ export function updateBossCollapseAnim(dt) {
   }
 
   if (!bossCtrl.collapseLanded) {
+    if (!bossFallSoundPlayed) {
+      bossFallSoundPlayed = true;
+      if (typeof sound.playBossFall === 'function') {
+        sound.playBossFall();
+      }
+    }
+
     bossCtrl.vy -= 21.0 * safeDt;
     bossCtrl.y += bossCtrl.vy * safeDt;
     world3D.bossGroup.rotation.z += safeDt * 4.2;
@@ -286,6 +295,7 @@ export function updateBossCollapseAnim(dt) {
       bossCtrl.y = 0.0;
       bossCtrl.vy = 0;
       bossCtrl.collapseLanded = true;
+      bossFallSoundPlayed = false;
       bossCtrl.phase = 'defeated';
       gameState.shakeTimer = 0.36;
 

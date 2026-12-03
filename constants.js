@@ -1,10 +1,11 @@
 /**
  * constants.js
- * @version v1.7 (Timeout Refill 1500, 100m Reunion Afterglow & Loop Difficulty Scaling - Phase 1)
+ * @version v1.8 (Hyper Power 5.5s, 75m Jack Interval Relaxation, Rivet Delay 0.48s & Short-Hop Gravity 24.0 - Phase 1)
  * @changes
- *   - タイムアウト時再充填値（BONUS_TIMER_REFILL）を 500 から 1500 へ更新
- *   - 100m ボス大墜落〜6F 自動合流クリア演出に合わせて AFTERGLOW_RIVET_COLLAPSE_MS を 2500 から 4150 へ更新
- *   - LOOP_DIFFICULTY（1〜5周目）へ周回別4項目（bonusIntervalSec / bossThrowTempo / enemySpeedMul / canIntervalMul）を追加
+ *   - ハイパー電池の無敵持続時間（POWER_UP_DURATION）を 10.0 → 5.5 秒、残り時間切れ際予告閾値（POWER_UP_WARN_SEC）を 2.0 → 1.5 秒へ短縮
+ *   - 短押しショートホップ重力（PLAYER_GRAVITY_SHORT_HOP）を 30.0 → 24.0 へ緩和（25m 上り坂での軽タップ跳び越え＆空中電池取得性を改善）
+ *   - 100m 杭抜き時の床穴開放遅延（RIVET_HOLE_DELAY_SEC）を 0.35 → 0.48 秒へ延長（低速通過時の自爆落下を防止）
+ *   - LOOP_DIFFICULTY（1〜5周目）の 75m ジャッキ発射間隔（jackInterval）を動画準拠で緩和（L1: 3.10 / L2: 2.70 / L3: 2.35 / L4: 2.05 / L5: 1.80）
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -82,7 +83,7 @@ export const PLAYER_LADDER_JUMP_VY = 5.8;
 export const PLAYER_STOMP_VY = 7.0;
 
 export const PLAYER_GRAVITY_NORMAL = 18.0;
-export const PLAYER_GRAVITY_SHORT_HOP = 30.0;
+export const PLAYER_GRAVITY_SHORT_HOP = 24.0;
 export const PLAYER_MAX_FALL_VY = -14.0;
 
 /** プレイヤー頭頂高さ（天井ヘッドバンプ判定用・WalkJump視覚補正と一致） */
@@ -100,10 +101,10 @@ export const PLAYER_JUMP_BUFFER_TIME = 0.13;
 export const PLAYER_PUNCH_DURATION = 0.24;
 export const PLAYER_PUNCH_COOLDOWN = 0.34;
 export const PLAYER_INVULN_DURATION = 1.6;
-export const POWER_UP_DURATION = 10.0;
+export const POWER_UP_DURATION = 5.5;
 
 /** ハイパー電池の残り時間切れ際予告を開始する閾値（秒） */
-export const POWER_UP_WARN_SEC = 2.0;
+export const POWER_UP_WARN_SEC = 1.5;
 
 /** A案：ハイパー電池中もジャンプ・はしご昇降を許可 */
 export const POWER_UP_ALLOW_JUMP_AND_LADDER = true;
@@ -127,7 +128,7 @@ export const AFTERGLOW_CLEAR_MS = 1900;
 export const AFTERGLOW_RIVET_COLLAPSE_MS = 4150;
 
 /** 100m 杭抜き時にボルト消失から床穴開放までの遅延崩落時間（秒） */
-export const RIVET_HOLE_DELAY_SEC = 0.35;
+export const RIVET_HOLE_DELAY_SEC = 0.48;
 
 /* ============================================================================
  * 6. スコア ＆ ボーナス制限時間定数（100点刻み4階層・遅延稼ぎ封鎖対応）
@@ -223,7 +224,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballMax: 2,
     fireballSpeedMul: 1.00,
     conveyorSpeedMul: 1.00,
-    jackInterval: 2.35,
+    jackInterval: 3.10,
     jackSpeedMul: 1.00,
     bonusCap: 4000,
     bonusIntervalSec: 1.70,
@@ -240,7 +241,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballMax: 3,
     fireballSpeedMul: 1.12,
     conveyorSpeedMul: 1.15,
-    jackInterval: 2.00,
+    jackInterval: 2.70,
     jackSpeedMul: 1.12,
     bonusCap: 4500,
     bonusIntervalSec: 1.55,
@@ -257,7 +258,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballMax: 4,
     fireballSpeedMul: 1.24,
     conveyorSpeedMul: 1.28,
-    jackInterval: 1.72,
+    jackInterval: 2.35,
     jackSpeedMul: 1.24,
     bonusCap: 5000,
     bonusIntervalSec: 1.42,
@@ -274,7 +275,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballMax: 4,
     fireballSpeedMul: 1.34,
     conveyorSpeedMul: 1.38,
-    jackInterval: 1.50,
+    jackInterval: 2.05,
     jackSpeedMul: 1.35,
     bonusCap: 5000,
     bonusIntervalSec: 1.32,
@@ -291,7 +292,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballMax: 5,
     fireballSpeedMul: 1.45,
     conveyorSpeedMul: 1.48,
-    jackInterval: 1.30,
+    jackInterval: 1.80,
     jackSpeedMul: 1.46,
     bonusCap: 5000,
     bonusIntervalSec: 1.22,

@@ -1,11 +1,12 @@
 /**
  * entity.js
- * @version v1.6 (Boss AI & Ambient Quip Delegation Refactor - Plan A Phase 4)
+ * @version v1.7 (75m Jack Calibration & SFX, Double Jump-Over Bonus, Fireball Safe Distance 3.2u & Rivet Glow Cache - Pattern B Phase 9)
  * @changes
- *   - プレイ中の巨大ボス＆ヒロイン英語セリフおよび重複シャッフルバッグ（HEROINE_AMBIENT_QUIPS / BOSS_AMBIENT_QUIPS / drawAmbientQuip / updateAmbientCharacterQuips）を削除し、presentation.js の updateAmbientQuips() 呼び出しへ置換
- *   - 全4ステージ固有の巨大ボス行動および 100m 大墜落演出（updateBossBarrelThrower / updateBossPatrol / updateBossJackThrower / updateBoss / updateBossCollapseAnim）を削除し、boss_ai.js の updateBoss() 呼び出しへ置換
- *   - main.js 互換維持のため export { updateBossCollapseAnim } from './boss_ai.js?v=1' を再エクスポート
- *   - 委譲に伴い未使用となったインポート（lerp / bossCtrl / THREE / createBarrelMesh / world3D / spawnBarrelEntity / spawnJackEntity / expLerpAngle）を整理
+ *   - updateJacks() のバウンド重力を 17.5 → 13.5、フォールバック初速を 6.4 → 6.6、プレイヤー接触判定を 0.50×0.52 → 0.42×0.42 へ緩和調整
+ *   - 75m ジャッキに個体固定の自己採番サウンドID（_soundId）を付与し、着地時に sound.playJackBounce()、右端落下開始時に sound.playJackDrop() を発火するよう更新
+ *   - 1回の滞空中に2個以上連続で飛び越えた際のコンボボーナス（DOUBLE!・基本点 +100・上段オフセット wy = player.y + 0.78）を追加し、タル・缶・ジャッキ・火の玉へ共通適用
+ *   - updateFireballs() の定期補充におけるプレイヤー回避安全距離を 2.2 → 3.2 ユニットへ拡大
+ *   - updateRivetsVisual() の getObjectByName('rivet-glow') 探索を初回キャッシュ化し、100m プレイ中の毎ステップ探索コストをゼロ化
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -73,6 +74,13 @@ import {
   triggerTimeoutHit
 } from './player_ctrl.js?v=1';
 
+/** 75m バウンドジャッキ着地音用の個体固定連番IDカウンタ */
+let nextJackSoundId = 0;
+
+/** 1回の滞空（着地・はしご・リフト乗車でリセット）における連続飛び越え回数 */
+let airJumpOverCount = 0;
+let lastAirCheckElapsedSec = -1;
+
 /* ============================================================================
  * 0. 無限湧きオブジェクト共通 1個体1得点（差額加算）＆ 1ステージ上限ヘルパー
  * ========================================================================== */
@@ -132,6 +140,24 @@ function awardSpawnedEntityScore(
   }
 
   return actualDelta;
+}
+
+/**
+ * 1回の滞空における飛び越えボーナス（2個目以降は DOUBLE! として基本点 +100＆上段オフセット）を加算
+ * @param {object} entity
+ * @param {number} basePts
+ * @param {boolean} isPower
+ * @param {number} baseWy
+ * @returns {number} 実際に加算された点数
+ */
+function awardJumpOverScore(entity, basePts, isPower, baseWy) {
+  airJumpOverCount += 1;
+  const isDouble = airJumpOverCount >= 2;
+  const effectiveBase = isDouble ? basePts + 100 : basePts;
+  const label = isDouble ? 'DOUBLE!' : 'JUMP!';
+  const tone = isDouble ? 'amber' : 'sky';
+  const wy = isDouble ? player.y + 0.78 : baseWy;
+  return awardSpawnedEntityScore(entity, effectiveBase, isPower, player.x, wy, label, tone, false);
 }
 
 /* ============================================================================
@@ -358,21 +384,12 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
       }
     }
 
-    // 2) ジャンプ飛び越えボーナス
+    // 2) ジャンプ飛び越えボーナス（2個目以降は DOUBLE! コンボ加算）
     if (!b.jumpedOver && !player.grounded && !player.onLadder) {
       if (Math.abs(player.x - b.x) < 0.56 && player.y > b.y + 0.24 && player.y < b.y + 1.95) {
         b.jumpedOver = true;
         const basePts = b.isIron ? SCORE_VALUES.JUMP_IRON_BARREL : SCORE_VALUES.JUMP_WOOD_BARREL;
-        const awarded = awardSpawnedEntityScore(
-          b,
-          basePts,
-          isPower,
-          player.x,
-          player.y + 0.32,
-          'JUMP!',
-          'sky',
-          false
-        );
+        const awarded = awardJumpOverScore(b, basePts, isPower, player.y + 0.32);
         if (awarded > 0) sound.playBonus();
       }
     }
@@ -547,20 +564,11 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox) {
       continue;
     }
 
-    // ジャンプ飛び越えボーナス
+    // ジャンプ飛び越えボーナス（2個目以降は DOUBLE! コンボ加算）
     if (!can.jumpedOver && !player.grounded && !player.onLadder) {
       if (Math.abs(player.x - can.x) < 0.54 && player.y > can.y + 0.38 && player.y < can.y + 2.0) {
         can.jumpedOver = true;
-        const awarded = awardSpawnedEntityScore(
-          can,
-          SCORE_VALUES.JUMP_CAN,
-          isPower,
-          player.x,
-          player.y + 0.32,
-          'JUMP!',
-          'sky',
-          false
-        );
+        const awarded = awardJumpOverScore(can, SCORE_VALUES.JUMP_CAN, isPower, player.y + 0.32);
         if (awarded > 0) sound.playBonus();
       }
     }
@@ -606,6 +614,11 @@ function updateJacks(dt, stageDef, punchBox) {
       continue;
     }
 
+    if (!jk._soundId) {
+      nextJackSoundId += 1;
+      jk._soundId = `jk_${nextJackSoundId}`;
+    }
+
     if (jk.dropping) {
       jk.vy -= 21.0 * dt;
       jk.y += jk.vy * dt;
@@ -615,7 +628,7 @@ function updateJacks(dt, stageDef, punchBox) {
         continue;
       }
     } else {
-      jk.vy -= 17.5 * dt;
+      jk.vy -= 13.5 * dt;
       jk.x += jk.vx * dt;
       jk.y += jk.vy * dt;
 
@@ -623,8 +636,12 @@ function updateJacks(dt, stageDef, punchBox) {
         const floorY = getFloorY(fl, jk.x);
         if (jk.y <= floorY && jk.vy < 0) {
           jk.y = floorY;
-          jk.vy = spawner ? spawner.bounceVy : 6.4;
-          sound.playBarrelDrop(`jk_${i}`);
+          jk.vy = spawner ? spawner.bounceVy : 6.6;
+          if (typeof sound.playJackBounce === 'function') {
+            sound.playJackBounce(jk._soundId);
+          } else {
+            sound.playBarrelDrop(jk._soundId);
+          }
         }
       }
 
@@ -632,6 +649,9 @@ function updateJacks(dt, stageDef, punchBox) {
         jk.dropping = true;
         jk.vx = 0;
         jk.vy = -2.2;
+        if (typeof sound.playJackDrop === 'function') {
+          sound.playJackDrop();
+        }
       }
     }
 
@@ -662,26 +682,17 @@ function updateJacks(dt, stageDef, punchBox) {
       }
     }
 
-    // ジャンプ飛び越えボーナス
+    // ジャンプ飛び越えボーナス（2個目以降は DOUBLE! コンボ加算）
     if (!jk.jumpedOver && !player.grounded && !player.onLadder) {
       if (Math.abs(player.x - jk.x) < 0.62 && player.y > jk.y + 0.38 && player.y < jk.y + 2.2) {
         jk.jumpedOver = true;
-        const awarded = awardSpawnedEntityScore(
-          jk,
-          SCORE_VALUES.JUMP_JACK,
-          isPower,
-          player.x,
-          player.y + 0.35,
-          'JUMP!',
-          'sky',
-          false
-        );
+        const awarded = awardJumpOverScore(jk, SCORE_VALUES.JUMP_JACK, isPower, player.y + 0.35);
         if (awarded > 0) sound.playBonus();
       }
     }
 
-    // プレイヤー接触判定
-    if (Math.abs(player.x - jk.x) < 0.50 && Math.abs((player.y + 0.45) - (jk.y + 0.36)) < 0.52) {
+    // プレイヤー接触判定（0.42×0.42 へ緩和）
+    if (Math.abs(player.x - jk.x) < 0.42 && Math.abs((player.y + 0.45) - (jk.y + 0.36)) < 0.42) {
       if (isPower) {
         awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jk.x, jk.y + 0.35, 'POWER!', 'yellow', true);
         removeEntityMesh(jk.mesh);
@@ -828,10 +839,10 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
     if (stageRuntime.fireballSpawnTimer <= 0) {
       stageRuntime.fireballSpawnTimer = Math.max(4.5, 8.5 - gameState.loop * 0.7);
       const pos = fbCfg.spawnPositions[entities.fireballs.length % fbCfg.spawnPositions.length];
-      // プレイヤーの目の前への理不尽出現を回避
+      // プレイヤーの目の前への理不尽出現を回避（安全距離 3.2 ユニット）
       const fl = stageDef.floors[pos.floorIdx];
       const py = fl ? getFloorY(fl, pos.x) : 0;
-      if (Math.hypot(player.x - pos.x, player.y - py) > 2.2) {
+      if (Math.hypot(player.x - pos.x, player.y - py) > 3.2) {
         spawnFireballEntity(pos.floorIdx, pos.x, stageDef, diff.fireballSpeedMul);
         spawnParticles(pos.x, py + 0.4, 0, 0xf97316, 10, 4.2);
       }
@@ -1049,20 +1060,11 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
       }
     }
 
-    // 2) ジャンプ飛び越えボーナス
+    // 2) ジャンプ飛び越えボーナス（2個目以降は DOUBLE! コンボ加算）
     if (!fb.jumpedOver && !player.grounded && !player.onLadder) {
       if (Math.abs(player.x - fb.x) < 0.56 && player.y > fb.y + 0.35 && player.y < fb.y + 2.0) {
         fb.jumpedOver = true;
-        const awarded = awardSpawnedEntityScore(
-          fb,
-          SCORE_VALUES.JUMP_FIREBALL,
-          isPower,
-          player.x,
-          player.y + 0.35,
-          'JUMP!',
-          'sky',
-          false
-        );
+        const awarded = awardJumpOverScore(fb, SCORE_VALUES.JUMP_FIREBALL, isPower, player.y + 0.35);
         if (awarded > 0) sound.playBonus();
       }
     }
@@ -1089,15 +1091,23 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
  * ========================================================================== */
 
 /**
- * 100m 未引き抜きボルト杭の発光脈動を更新（時間ベース）
+ * 100m 未引き抜きボルト杭の発光脈動を更新（時間ベース・初回参照キャッシュ付）
  */
 function updateRivetsVisual() {
   if (entities.rivets.length === 0) return;
   const t = gameState.simTimeSec;
   for (let i = 0; i < entities.rivets.length; i++) {
     const r = entities.rivets[i];
-    if (r.pulled || !r.mesh) continue;
-    const glow = r.mesh.getObjectByName('rivet-glow');
+    if (r.pulled || !r.mesh) {
+      r._glowMesh = null;
+      r._glowMeshRoot = null;
+      continue;
+    }
+    if (r._glowMeshRoot !== r.mesh) {
+      r._glowMeshRoot = r.mesh;
+      r._glowMesh = r.mesh.getObjectByName('rivet-glow') || null;
+    }
+    const glow = r._glowMesh;
     if (glow) {
       const s = 0.92 + Math.sin(t * 6.5 + i * 0.8) * 0.14;
       glow.scale.set(s, s, 1);
@@ -1218,6 +1228,18 @@ export function updateAllEntities(dt) {
 
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (safeDt <= 0) return;
+
+  // 着地・はしご・エレベーター乗車・ステージ開始時に滞空連続飛び越えカウンタをリセット
+  const curElapsed = safeFinite(gameState.elapsedStageSec, 0);
+  if (
+    curElapsed < lastAirCheckElapsedSec ||
+    player.grounded ||
+    player.onLadder ||
+    player.onElevator
+  ) {
+    airJumpOverCount = 0;
+  }
+  lastAirCheckElapsedSec = curElapsed;
 
   const diff = getLoopDifficulty(gameState.loop);
   const punchBox = getPunchHitbox();
