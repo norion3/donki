@@ -1,9 +1,8 @@
 /**
  * camera.js
- * @version v1.2 (2-Stage Clear Abduction Pan Camera & Opening Intro Full-Tower Framing - Phase 4)
+ * @version v1.3 (3-Stage Clear Abduction & Escape-Ladder Up-Tilt Camera - Phase 7)
  * @changes
- *   - constants.js から AFTERGLOW_CLEAR_MS をインポートし、stage_clear フェーズを2段階カメラ化（0.00〜1.04秒：喜びクローズアップズーム → 1.04秒以降：1.38倍引きパン＋注視点右寄せ +0.36 ＆ 上寄せ +0.50 により細長端末でもボス急襲〜拉致を余白付きでフレーム内収録）
- *   - 初回オープニング演出（gameState.phase === 'intro'）中のタワー全景フレーミング維持を snapCameraToStage() および updateCamera() へ明示追加
+ *   - stage_clear フェーズのカメラ演出を 3 段階へ拡張（0.00〜1.55秒：喜びクローズアップズーム → 1.55〜2.85秒：1.42倍引きパン＆右寄せ +0.38・上寄せ +0.55 → 2.85秒以降：巨体用 2 本脱出ハシゴ登りに合わせた緩やか上チルト +0.55 → +1.35）
  *
  * Tier 2 機構モジュール：縦横自動フィットカメラワーク・演出ズーム制御・3D→2D投影ユーティリティ
  */
@@ -48,11 +47,14 @@ const PLAYABLE_PAD_TOP_PX = 10;
 const PLAYABLE_PAD_BOT_PX = 8;
 const PLAYABLE_PAD_SIDE_PX = 4;
 
-/** 通常クリア時の喜びズーム→ボス急襲・拉致引きパン切替定数（秒・倍率・オフセット） */
-const CLEAR_PAN_START_SEC = 1.04;
-const CLEAR_PAN_Z_MUL = 1.38;
-const CLEAR_PAN_OFFSET_X = 0.36;
-const CLEAR_PAN_OFFSET_Y = 0.50;
+/** 通常クリア時の3段階カメラ定数（喜びズーム → 1.42x引きパン → 2本脱出ハシゴ登り緩やか上チルト） */
+const CLEAR_PAN_START_SEC = 1.55;
+const CLEAR_TILT_START_SEC = 2.85;
+const CLEAR_TILT_DUR_SEC = 1.20;
+const CLEAR_PAN_Z_MUL = 1.42;
+const CLEAR_PAN_OFFSET_X = 0.38;
+const CLEAR_PAN_OFFSET_Y = 0.55;
+const CLEAR_TILT_OFFSET_Y = 1.35;
 
 /** 100m 崩落時の全体引き→6Fズーム切替時刻（秒） */
 const COLLAPSE_ZOOM_START_SEC = 1.65;
@@ -279,7 +281,7 @@ export function snapCameraToStage() {
 }
 
 /* ============================================================================
- * 4. 毎フレーム カメラ更新（OP全景・クリア2段階・100m崩落2段階・ゲームオーバー）
+ * 4. 毎フレーム カメラ更新（OP全景・クリア3段階・100m崩落2段階・ゲームオーバー）
  * ========================================================================== */
 
 /**
@@ -333,7 +335,8 @@ export function updateCamera(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // A) ステージクリア2段階カメラ（0〜1.04s 喜びズーム → 1.04s以降 1.38x 引きパン）
+  // A) ステージクリア3段階カメラ
+  //    (0〜1.55s 喜びズーム → 1.55〜2.85s 1.42x引きパン → 2.85s〜 2本脱出ハシゴ緩やか上チルト)
   // --------------------------------------------------------------------------
   if (gameState.phase === 'stage_clear') {
     const def = stageRuntime.stageDef;
@@ -349,14 +352,23 @@ export function updateCamera(dt) {
       totalClearSec
     );
     const isPanPhase = elapsedClearSec >= CLEAR_PAN_START_SEC;
+    const isTiltPhase = elapsedClearSec >= CLEAR_TILT_START_SEC;
+
+    let panOffsetY = 0;
+    if (isTiltPhase) {
+      const tiltU = clamp((elapsedClearSec - CLEAR_TILT_START_SEC) / CLEAR_TILT_DUR_SEC, 0, 1);
+      panOffsetY = CLEAR_PAN_OFFSET_Y + (CLEAR_TILT_OFFSET_Y - CLEAR_PAN_OFFSET_Y) * tiltU;
+    } else if (isPanPhase) {
+      panOffsetY = CLEAR_PAN_OFFSET_Y;
+    }
 
     const targetX = isPanPhase ? midX + CLEAR_PAN_OFFSET_X : midX;
-    const targetCamY = isPanPhase ? clearY + 1.15 + CLEAR_PAN_OFFSET_Y : clearY + 1.15;
-    const targetLookY = isPanPhase ? clearY + 0.55 + CLEAR_PAN_OFFSET_Y : clearY + 0.55;
+    const targetCamY = clearY + 1.15 + panOffsetY;
+    const targetLookY = clearY + 0.55 + panOffsetY;
     const targetZ = isPanPhase ? baseClearZ * CLEAR_PAN_Z_MUL : baseClearZ;
 
-    const kPos = expSmoothFactor(isPanPhase ? 4.4 : 3.8, safeDt);
-    const kLook = expSmoothFactor(isPanPhase ? 4.8 : 4.4, safeDt);
+    const kPos = expSmoothFactor(isTiltPhase ? 3.2 : (isPanPhase ? 4.4 : 3.8), safeDt);
+    const kLook = expSmoothFactor(isTiltPhase ? 3.6 : (isPanPhase ? 4.8 : 4.4), safeDt);
 
     camera.position.x += (targetX - camera.position.x) * kPos + shakeX;
     camera.position.y += (targetCamY - camera.position.y) * kPos + shakeY;

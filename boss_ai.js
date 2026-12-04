@@ -1,8 +1,9 @@
 /**
  * boss_ai.js
- * @version v1.1 (100m Boss Collapse Fall Whistle SFX - Pattern B Phase 7)
+ * @version v1.2 (sessionId-Synced Boss Fall SFX Guard & 100m Boss Stomp Impact SFX - Phase 11)
  * @changes
- *   - updateBossCollapseAnim() の collapseDelay 終了直後（墜落開始瞬間）に sound.playBossFall() を 1 回のみ発火する演出を追加（周回・途中リスタートでも確実に再発火する自己リセットフラグ付）
+ *   - 100m ボス墜落開始音ガード bossFallSoundPlayed を gameState.sessionId 連動で自動リセットする syncBossSession() を追加し、即リトライ／デバッグワープ後の再発火漏れを完全防止
+ *   - updateBossCollapseAnim() における 100m ボス 1F 激突時の効果音を sound.playBossStomp()（未定義時 sound.playSmash() フォールバック）へ変更
  *
  * Tier 3A ボスAIモジュール：全4ステージの巨大ボス行動・100m大墜落演出管理
  */
@@ -37,8 +38,20 @@ import {
   expLerpAngle
 } from './physics.js?v=1';
 
-/** 100m ボス墜落開始音（playBossFall）の1回限定発火ガード */
+/** 100m ボス墜落開始音（playBossFall）の1回限定発火ガード ＆ セッション世代同期 */
 let bossFallSoundPlayed = false;
+let lastBossSessionId = -1;
+
+/**
+ * gameState.sessionId の変化を検知し、モジュール内部の一時ガードを確実に初期化
+ */
+function syncBossSession() {
+  const curSessionId = Math.floor(safeFinite(gameState.sessionId, 0));
+  if (curSessionId !== lastBossSessionId) {
+    lastBossSessionId = curSessionId;
+    bossFallSoundPlayed = false;
+  }
+}
 
 /* ============================================================================
  * 1. 巨大ボス AI ＆ 全4ステージ固有行動（タル投下 / 巡回 / ジャッキ投下 / 杭防衛）
@@ -249,6 +262,7 @@ function updateBossJackThrower(dt, stageDef, diff) {
  * @param {object} diff
  */
 export function updateBoss(dt, stageDef, diff) {
+  syncBossSession();
   if (bossCtrl.mode === 'barrel_thrower') {
     updateBossBarrelThrower(dt, stageDef, diff);
   } else if (bossCtrl.mode === 'patrol_boss' || bossCtrl.mode === 'rivet_boss') {
@@ -267,6 +281,7 @@ export function updateBoss(dt, stageDef, diff) {
  * @param {number} dt 秒
  */
 export function updateBossCollapseAnim(dt) {
+  syncBossSession();
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (!world3D.bossGroup) return;
 
@@ -300,7 +315,11 @@ export function updateBossCollapseAnim(dt) {
       gameState.shakeTimer = 0.36;
 
       world3D.bossGroup.rotation.z = Math.PI; // 頭から真っ逆さまに激突
-      sound.playSmash();
+      if (typeof sound.playBossStomp === 'function') {
+        sound.playBossStomp();
+      } else {
+        sound.playSmash();
+      }
       spawnParticles(bossCtrl.x, 0.4, 0, 0xdc2626, 26, 7.2);
       spawnParticles(bossCtrl.x, 0.4, 0, 0xfef08a, 18, 6.2);
 

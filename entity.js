@@ -1,12 +1,13 @@
 /**
  * entity.js
- * @version v1.7 (75m Jack Calibration & SFX, Double Jump-Over Bonus, Fireball Safe Distance 3.2u & Rivet Glow Cache - Pattern B Phase 9)
+ * @version v1.8 (Stage Ready Grace 0.65s, 100m Rivet Wave Cue, Furnace Patrol Turn, Safe Punch Recoil, Time-Warn SFX & sessionId Reset - Phase 13)
  * @changes
- *   - updateJacks() のバウンド重力を 17.5 → 13.5、フォールバック初速を 6.4 → 6.6、プレイヤー接触判定を 0.50×0.52 → 0.42×0.42 へ緩和調整
- *   - 75m ジャッキに個体固定の自己採番サウンドID（_soundId）を付与し、着地時に sound.playJackBounce()、右端落下開始時に sound.playJackDrop() を発火するよう更新
- *   - 1回の滞空中に2個以上連続で飛び越えた際のコンボボーナス（DOUBLE!・基本点 +100・上段オフセット wy = player.y + 0.78）を追加し、タル・缶・ジャッキ・火の玉へ共通適用
- *   - updateFireballs() の定期補充におけるプレイヤー回避安全距離を 2.2 → 3.2 ユニットへ拡大
- *   - updateRivetsVisual() の getObjectByName('rivet-glow') 探索を初回キャッシュ化し、100m プレイ中の毎ステップ探索コストをゼロ化
+ *   - ステージ開始直後の初手猶予（stageRuntime.readyGraceTimer = 0.65 秒）を追加し、猶予中はボーナスタイマー減算・ボス攻撃・缶／火の玉スポーナーを待機（プレイヤー操作は即受付）
+ *   - updateRivetsVisual() へ 100m 開始時（0.05〜0.68 秒）の 8 本杭下→上ウェーブ脈動（1.65x）＆シアン小粒子 2 粒ずつのアニメーション誘導（文字ゼロ）を追加
+ *   - updateEnemies() へ同フロアのオイル炉中心から 0.72u 手前での自動反転処理を追加（50m 3F / 25m 1F 敵のオイル炉素通りを解消）
+ *   - 硬い敵（鉄タル・ジャッキ・火の玉）への通常パンチ弾かれ反動を共通ヘルパー applySafePunchRecoil() で 2.0 へ軽減し、背後 0.45u が島端または杭穴なら 0.6 へ抑制して自爆落下を防止
+ *   - updateStageTimers() にて残りボーナス時間が 1000 以下（1000〜100）になった際、sound.playTimeWarn() を鳴らす控えめな警告音を追加
+ *   - airJumpOverCount のステージ切替・即リトライ検知を gameState.sessionId 基準へ一本化
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -77,13 +78,38 @@ import {
 /** 75m バウンドジャッキ着地音用の個体固定連番IDカウンタ */
 let nextJackSoundId = 0;
 
-/** 1回の滞空（着地・はしご・リフト乗車でリセット）における連続飛び越え回数 */
+/** 1回の滞空（着地・はしご・リフト乗車・sessionId 更新でリセット）における連続飛び越え回数 */
 let airJumpOverCount = 0;
-let lastAirCheckElapsedSec = -1;
+let lastEntitySessionId = -1;
+
+/** 100m 開始時 8 本杭下→上ウェーブ脈動＆小粒子誘導タイムライン定数（秒） */
+const RIVET_WAVE_BASE_DELAY_SEC = 0.05;
+const RIVET_WAVE_TIER_STEP_SEC = 0.13;
+const RIVET_WAVE_PULSE_DUR_SEC = 0.24;
 
 /* ============================================================================
- * 0. 無限湧きオブジェクト共通 1個体1得点（差額加算）＆ 1ステージ上限ヘルパー
+ * 0. 共通ヘルパー（無限湧き 1個体1得点・滞空コンボ・安全パンチ反動）
  * ========================================================================== */
+
+/**
+ * 硬い敵（鉄タル・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
+ * - 基本反動を 2.0 へ軽減し、背後 0.45u が島端または杭穴（あるいはリフト乗車中）なら 0.6 へ抑制して自爆落下を防止
+ * @param {object} stageDef
+ */
+function applySafePunchRecoil(stageDef) {
+  player.punchTimer = 0;
+  const recoilDir = player.facing >= 0 ? -1 : 1;
+  const probeX = player.x + recoilDir * 0.45;
+  const fl = stageDef && stageDef.floors ? stageDef.floors[player.currentFloorIdx] : null;
+
+  const backIsUnsafe =
+    Boolean(player.onElevator) ||
+    !fl ||
+    !isSolidFloorAt(fl, probeX, entities.rivets, stageRuntime.isCollapsed, 0.05) ||
+    isPointOverPulledRivetHole(player.currentFloorIdx, probeX, entities.rivets);
+
+  player.vx = recoilDir * (backIsUnsafe ? 0.6 : 2.0);
+}
 
 /**
  * 無限湧きするタル・缶・ジャッキ・火の玉の得点加算を一元処理する
@@ -168,8 +194,9 @@ function awardJumpOverScore(entity, basePts, isPower, baseWy) {
  * ハイパー電池残り時間とアーケード準拠ボーナス制限時間（BONUS）を仮想時計刻みで更新
  * @param {number} dt 秒（固定サブステップ）
  * @param {object} diff 周回難易度設定
+ * @param {boolean} inReadyGrace 開始直後 0.65s 初手猶予中か
  */
-function updateStageTimers(dt, diff) {
+function updateStageTimers(dt, diff, inReadyGrace) {
   gameState.elapsedStageSec += dt;
 
   // ハイパー電池パワータイマー
@@ -177,6 +204,9 @@ function updateStageTimers(dt, diff) {
     gameState.powerTimer = Math.max(0, gameState.powerTimer - dt);
     gameState.hudDirty = true;
   }
+
+  // 開始直後の初手猶予（0.65s）中はボーナス制限時間のカウントダウンを猶予
+  if (inReadyGrace) return;
 
   // ボーナス制限時間カウントダウン（周回別間隔で 100 減少、0 でタイムアウト1ダメージ＋1500再充填）
   const intervalSec = Math.max(0.5, safeFinite(diff && diff.bonusIntervalSec, BONUS_TIMER_INTERVAL_SEC));
@@ -205,6 +235,11 @@ function updateStageTimers(dt, diff) {
           );
         }
         return;
+      }
+
+      // 残りボーナス時間 1000 以下（1000〜100）の控えめ警告音
+      if (gameState.bonusTimer <= 1000 && typeof sound.playTimeWarn === 'function') {
+        sound.playTimeWarn();
       }
     }
   }
@@ -379,8 +414,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
         sound.playClang();
         spawnParticles(b.x, b.y, 0.2, 0x7dd3fc, 6, 4.0);
         enqueueFloatText(b.x, b.y + 0.32, 'HARD!', 'sky');
-        player.punchTimer = 0;
-        player.vx = -player.facing * 3.4;
+        applySafePunchRecoil(stageDef);
       }
     }
 
@@ -424,8 +458,9 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
  * @param {object} stageDef
  * @param {object} diff
  * @param {object} punchBox
+ * @param {boolean} inReadyGrace 開始直後 0.65s 初手猶予中か
  */
-function updateConveyorsAndCans(dt, stageDef, diff, punchBox) {
+function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
   // 1) コンベア反転タイマー＆警告音
   const conveyors = stageRuntime.conveyorStates;
   for (let i = 0; i < conveyors.length; i++) {
@@ -445,26 +480,28 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox) {
     }
   }
 
-  // 2) エネルギー缶スポーナー（周回別間隔倍率 canIntervalMul を適用）
-  const canIntervalMul = Math.max(0.5, safeFinite(diff && diff.canIntervalMul, 1.0));
-  const spawners = stageRuntime.canSpawnTimers;
-  for (let i = 0; i < spawners.length; i++) {
-    const sp = spawners[i];
-    sp.timer -= dt;
-    if (sp.timer <= 0) {
-      sp.timer = sp.interval * canIntervalMul;
-      if (entities.cans.length < 7) {
-        let dir = 1;
-        for (let c = 0; c < conveyors.length; c++) {
-          if (conveyors[c].floorIdx === sp.floorIdx) {
-            dir = conveyors[c].dir;
-            break;
+  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul を適用）
+  if (!inReadyGrace) {
+    const canIntervalMul = Math.max(0.5, safeFinite(diff && diff.canIntervalMul, 1.0));
+    const spawners = stageRuntime.canSpawnTimers;
+    for (let i = 0; i < spawners.length; i++) {
+      const sp = spawners[i];
+      sp.timer -= dt;
+      if (sp.timer <= 0) {
+        sp.timer = sp.interval * canIntervalMul;
+        if (entities.cans.length < 7) {
+          let dir = 1;
+          for (let c = 0; c < conveyors.length; c++) {
+            if (conveyors[c].floorIdx === sp.floorIdx) {
+              dir = conveyors[c].dir;
+              break;
+            }
           }
-        }
-        const fl = stageDef.floors[sp.floorIdx];
-        if (fl) {
-          const spawnX = dir > 0 ? fl.xMin + 0.42 : fl.xMax - 0.42;
-          spawnEnergyCanEntity(sp.floorIdx, spawnX, dir, sp.speed, stageDef);
+          const fl = stageDef.floors[sp.floorIdx];
+          if (fl) {
+            const spawnX = dir > 0 ? fl.xMin + 0.42 : fl.xMax - 0.42;
+            spawnEnergyCanEntity(sp.floorIdx, spawnX, dir, sp.speed, stageDef);
+          }
         }
       }
     }
@@ -677,8 +714,7 @@ function updateJacks(dt, stageDef, punchBox) {
         sound.playClang();
         spawnParticles(jk.x, jk.y + 0.35, 0.2, 0xf43f5e, 6, 4.0);
         enqueueFloatText(jk.x, jk.y + 0.55, 'HARD!', 'rose');
-        player.punchTimer = 0;
-        player.vx = -player.facing * 3.4;
+        applySafePunchRecoil(stageDef);
       }
     }
 
@@ -713,7 +749,7 @@ function updateJacks(dt, stageDef, punchBox) {
  * ========================================================================== */
 
 /**
- * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前での自動反転付き）
+ * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転付き）
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -743,9 +779,23 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     }
 
     const nextX = en.x + en.dir * en.speed * speedScale * dt;
-    // 端または 100m の抜かれた杭穴の手前で反転
+
+    // 50m 3F / 25m 1F 等の同フロアにあるオイル炉中心から 0.72u 手前で自動反転
+    let hitFurnace = false;
+    if (stageDef.furnaces && stageDef.furnaces.length > 0) {
+      for (let f = 0; f < stageDef.furnaces.length; f++) {
+        const fn = stageDef.furnaces[f];
+        if (fn.floorIdx !== en.floorIdx) continue;
+        if (Math.abs(nextX - fn.x) < 0.72 && (fn.x - en.x) * en.dir >= 0) {
+          hitFurnace = true;
+          break;
+        }
+      }
+    }
+
+    // 端・オイル炉手前・100m の抜かれた杭穴手前で反転
     const hitRivetHole = isPointOverPulledRivetHole(en.floorIdx, nextX + en.dir * 0.28, entities.rivets);
-    if (hitRivetHole) {
+    if (hitRivetHole || hitFurnace) {
       en.dir *= -1;
     } else if (nextX >= maxPatrolX) {
       en.x = maxPatrolX;
@@ -824,11 +874,13 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
  * @param {object} stageDef
  * @param {object} diff
  * @param {object} punchBox
+ * @param {boolean} inReadyGrace 開始直後 0.65s 初手猶予中か
  */
-function updateFireballs(dt, stageDef, diff, punchBox) {
-  // 定期補充（オイル炉点火専用でないステージでも周回上限まで補充）
+function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
+  // 定期補充（開始直後 0.65s 初手猶予中は待機・オイル炉点火専用でないステージで周回上限まで補充）
   const fbCfg = stageDef.fireballConfig;
   if (
+    !inReadyGrace &&
     fbCfg &&
     !fbCfg.spawnFromFurnace &&
     Array.isArray(fbCfg.spawnPositions) &&
@@ -1055,8 +1107,7 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
         sound.playClang();
         spawnParticles(fb.x, fb.y + 0.4, 0.2, 0xf97316, 6, 3.8);
         enqueueFloatText(fb.x, fb.y + 0.72, 'HOT!', 'rose');
-        player.punchTimer = 0;
-        player.vx = -player.facing * 3.2;
+        applySafePunchRecoil(stageDef);
       }
     }
 
@@ -1087,15 +1138,17 @@ function updateFireballs(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 7. 100m 杭の脈動ビジュアル・木箱破壊・電池＆コイン回収
+ * 7. 100m 杭の脈動＆開始ウェーブ誘導・木箱破壊・電池＆コイン回収
  * ========================================================================== */
 
 /**
- * 100m 未引き抜きボルト杭の発光脈動を更新（時間ベース・初回参照キャッシュ付）
+ * 100m 未引き抜きボルト杭の発光脈動および開始時下→上ウェーブ誘導を更新（文字ゼロ・初回参照キャッシュ付）
  */
 function updateRivetsVisual() {
   if (entities.rivets.length === 0) return;
   const t = gameState.simTimeSec;
+  const elapsed = safeFinite(gameState.elapsedStageSec, 0);
+
   for (let i = 0; i < entities.rivets.length; i++) {
     const r = entities.rivets[i];
     if (r.pulled || !r.mesh) {
@@ -1107,10 +1160,30 @@ function updateRivetsVisual() {
       r._glowMeshRoot = r.mesh;
       r._glowMesh = r.mesh.getObjectByName('rivet-glow') || null;
     }
+
+    // 開始 0.05〜0.68s に下階(2F)→上階(5F)へ 0.13s 刻みでキラッと 1.65x 脈動＋シアン小粒子 2 粒ずつ
+    const tier = Math.max(0, safeFinite(r.floorIdx, 1) - 1);
+    const waveStart = RIVET_WAVE_BASE_DELAY_SEC + tier * RIVET_WAVE_TIER_STEP_SEC;
+    const waveEnd = waveStart + RIVET_WAVE_PULSE_DUR_SEC;
+    let waveBoost = 0;
+
+    if (elapsed >= waveStart && !r._waveSparked) {
+      r._waveSparked = true;
+      spawnParticles(r.x, r.y + 0.24, 0.10, 0x67e8f9, 2, 3.6);
+    }
+    if (elapsed >= waveStart && elapsed <= waveEnd) {
+      const u = clamp((elapsed - waveStart) / RIVET_WAVE_PULSE_DUR_SEC, 0, 1);
+      waveBoost = Math.sin(u * Math.PI);
+    }
+
+    const bodyScale = waveBoost > 0 ? (1.0 + waveBoost * 0.22) : 1.0;
+    r.mesh.scale.setScalar(bodyScale);
+
     const glow = r._glowMesh;
     if (glow) {
-      const s = 0.92 + Math.sin(t * 6.5 + i * 0.8) * 0.14;
-      glow.scale.set(s, s, 1);
+      const baseScale = 0.92 + Math.sin(t * 6.5 + i * 0.8) * 0.14;
+      const finalScale = waveBoost > 0 ? Math.max(baseScale, 1.0 + waveBoost * 0.65) : baseScale;
+      glow.scale.set(finalScale, finalScale, 1);
       glow.rotation.z = t * 2.2 + i;
     }
   }
@@ -1229,31 +1302,39 @@ export function updateAllEntities(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (safeDt <= 0) return;
 
-  // 着地・はしご・エレベーター乗車・ステージ開始時に滞空連続飛び越えカウンタをリセット
-  const curElapsed = safeFinite(gameState.elapsedStageSec, 0);
+  // sessionId 連動・着地・はしご・エレベーター乗車時に滞空連続飛び越えカウンタをリセット
+  const curSessionId = Math.floor(safeFinite(gameState.sessionId, 0));
   if (
-    curElapsed < lastAirCheckElapsedSec ||
+    curSessionId !== lastEntitySessionId ||
     player.grounded ||
     player.onLadder ||
     player.onElevator
   ) {
     airJumpOverCount = 0;
   }
-  lastAirCheckElapsedSec = curElapsed;
+  lastEntitySessionId = curSessionId;
+
+  // ステージ開始直後 0.65s 初手猶予タイマー更新（プレイヤー操作は即受付）
+  const inReadyGrace = stageRuntime.readyGraceTimer > 0;
+  if (inReadyGrace) {
+    stageRuntime.readyGraceTimer = Math.max(0, stageRuntime.readyGraceTimer - safeDt);
+  }
 
   const diff = getLoopDifficulty(gameState.loop);
   const punchBox = getPunchHitbox();
 
-  updateStageTimers(safeDt, diff);
+  updateStageTimers(safeDt, diff, inReadyGrace);
   if (gameState.phase !== 'playing') return;
 
   updateAmbientQuips(safeDt, stageDef);
 
-  updateBoss(safeDt, stageDef, diff);
+  if (!inReadyGrace) {
+    updateBoss(safeDt, stageDef, diff);
+  }
   updateBarrels(safeDt, stageDef, diff, punchBox);
   if (gameState.phase !== 'playing') return;
 
-  updateConveyorsAndCans(safeDt, stageDef, diff, punchBox);
+  updateConveyorsAndCans(safeDt, stageDef, diff, punchBox, inReadyGrace);
   if (gameState.phase !== 'playing') return;
 
   updateJacks(safeDt, stageDef, punchBox);
@@ -1262,7 +1343,7 @@ export function updateAllEntities(dt) {
   updateEnemies(safeDt, stageDef, diff, punchBox);
   if (gameState.phase !== 'playing') return;
 
-  updateFireballs(safeDt, stageDef, diff, punchBox);
+  updateFireballs(safeDt, stageDef, diff, punchBox, inReadyGrace);
   if (gameState.phase !== 'playing') return;
 
   updateRivetsVisual();

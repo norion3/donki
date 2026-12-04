@@ -1,9 +1,9 @@
 /**
  * world_state.js
- * @version v1.3 (Afterglow Pause Timer & Extended Strong-Ref Purge - Phase 3)
+ * @version v1.4 (Rivet Glow Strong-Ref Purge, Stage Ready Grace Timer & Rivet Tremor Timer - Phase 3)
  * @changes
- *   - デバッグパネル展開中やバックグラウンド離脱中にも安全に一時停止できる余韻タイマー gameState.afterglowTimer（秒）を追加し、purgeWorldState() / prepareStageState() で確実に 0 へ初期化
- *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ lastLadder と _flameRefs を追加
+ *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ _glowMesh と _glowMeshRoot を追加
+ *   - stageRuntime へステージ開始直後の初手猶予タイマー readyGraceTimer（STAGE_READY_GRACE_SEC = 0.65 秒）および 100m 杭抜き時の中央床微振動演出タイマー rivetTremorTimer を追加し、purgeWorldState() / prepareStageState() で確実に初期化
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -11,6 +11,7 @@
 import {
   ENABLE_DEBUG_TOOLS,
   PLAYER_MAX_HP,
+  STAGE_READY_GRACE_SEC,
   getLoopDifficulty,
   getStageInitialBonus,
   safeFinite,
@@ -177,6 +178,11 @@ export const stageRuntime = {
   timedOutInStage: false,
   spawnedScoreCount: 0,
 
+  /** ステージ開始直後の初手猶予タイマー（秒：ボス攻撃・スポーナー・タイマー減算を猶予） */
+  readyGraceTimer: 0,
+  /** 100m 杭抜き時の中央床ガタつき微振動演出タイマー（秒） */
+  rivetTremorTimer: 0,
+
   /** 50m コンベア状態（インプレース配列） */
   conveyorStates: [],
   /** 50m エネルギー缶スポーンタイマー（インプレース配列） */
@@ -280,7 +286,7 @@ export function clearFloatTextQueue() {
  * ========================================================================== */
 
 /**
- * 配列要素内の強参照（mesh / ladder / lastLadder / shaft / ref / _flameRefs 等）を切ってからインプレースで空にする
+ * 配列要素内の強参照（mesh / ladder / lastLadder / shaft / ref / _flameRefs / _glowMesh / _glowMeshRoot 等）を切ってからインプレースで空にする
  * @param {Array<object>} arr
  */
 export function clearArrayInPlace(arr) {
@@ -294,6 +300,8 @@ export function clearArrayInPlace(arr) {
       if ('shaft' in item) item.shaft = null;
       if ('ref' in item) item.ref = null;
       if ('_flameRefs' in item) item._flameRefs = null;
+      if ('_glowMesh' in item) item._glowMesh = null;
+      if ('_glowMeshRoot' in item) item._glowMeshRoot = null;
     }
   }
   arr.length = 0;
@@ -314,6 +322,8 @@ export function swapRemoveAt(arr, index) {
     if ('lastLadder' in removed) removed.lastLadder = null;
     if ('ref' in removed) removed.ref = null;
     if ('_flameRefs' in removed) removed._flameRefs = null;
+    if ('_glowMesh' in removed) removed._glowMesh = null;
+    if ('_glowMeshRoot' in removed) removed._glowMeshRoot = null;
   }
   if (index !== lastIdx) {
     arr[index] = arr[lastIdx];
@@ -441,6 +451,8 @@ export function resolvePlayerRecoveryPoint() {
 export function purgeWorldState() {
   gameState.sessionId += 1;
   gameState.afterglowTimer = 0;
+  stageRuntime.readyGraceTimer = 0;
+  stageRuntime.rivetTremorTimer = 0;
   clearAllSessionTimers();
   resetInputFields();
   clearFloatTextQueue();
@@ -506,6 +518,8 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   stageRuntime.tookDamageInStage = false;
   stageRuntime.timedOutInStage = false;
   stageRuntime.spawnedScoreCount = 0;
+  stageRuntime.readyGraceTimer = (targetPhase === 'playing') ? STAGE_READY_GRACE_SEC : 0;
+  stageRuntime.rivetTremorTimer = 0;
   stageRuntime.jackSpawnTimer = Math.max(0.8, diff.jackInterval * 0.65);
   stageRuntime.fireballSpawnTimer = 3.5;
 

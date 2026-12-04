@@ -1,10 +1,10 @@
 /**
  * style.js
- * @version v1.6 (Outer-Anchor Quip Layout, Arcade Per-Char Typography & In-Place Broken Heart Styles - Phase 5)
+ * @version v1.7 (1.40s Goal Quip, Clear Bonus Tracking Style & Subtle HUD Stage Pulse - Phase 8)
  * @changes
- *   - .float-text および全フローティング系キーフレームへ CSS 変数 --tx と transform-origin を導入し、キャラ非重複の外側アンカー（.align-left / .align-right）と極小発声ポインターを追加
- *   - オリジナル HELP! 風の 1 文字可変装飾（.quip-char / .quip-space・.quip-help クレッシェンド・.quip-boss 擬音強調・.quip-goal 祝福ウェーブ・.is-panic-quip OH NO! シェイク）を追加し、.is-goal-quip の再生尺を 1.15s へ調整
- *   - クリア時ハート割れ演出用の待機スタイル .float-heart.is-hold と左右 2 片割れ落下スタイル .float-broken-heart（.heart-half-l / .heart-half-r）を開始位置 translate(-50%, -62%) 完全一致で追加
+ *   - ゴール時ヒロイン祝福台詞 .float-text.is-goal-quip のアニメーション尺を 1.15s → 1.40s へ調整（クリア喜び余韻 1.65s に調和）
+ *   - ステージクリアボーナス 3D 追従表示用の .float-text.is-clear-bonus および rtdkClearBonusHold（1.45s）を追加
+ *   - ステージ切替時に既存の上段 HUD バッジ #hud-stage を 0.55s さりげなくポップ発光させる .is-stage-pulse および rtdkHudStagePulse を追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -169,6 +169,18 @@ html, body {
 .float-text.tone-pink    { color: #f9a8d4; font-size: 20px; }
 .float-text.tone-purple  { color: #d8b4fe; font-size: 14px; }
 
+.float-text.is-clear-bonus {
+  font-size: 19px;
+  letter-spacing: 0.03em;
+  text-shadow:
+    0 2px 0 rgba(2, 6, 23, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.92),
+    1.5px 0 0 rgba(2, 6, 23, 0.92),
+    -1.5px 0 0 rgba(2, 6, 23, 0.92),
+    0 3px 9px rgba(0, 0, 0, 0.94);
+  animation: rtdkClearBonusHold 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .float-text.is-quip {
   font-size: 19px;
   letter-spacing: 0.03em;
@@ -224,7 +236,7 @@ html, body {
     1.5px 0 0 rgba(2, 6, 23, 0.92),
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 10px rgba(0, 0, 0, 0.95);
-  animation: rtdkGoalQuipHold 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkGoalQuipHold 1.40s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .float-text.is-panic-quip {
@@ -330,6 +342,14 @@ html, body {
   0%   { opacity: 0; transform: translate(var(--tx, -50%), -25%) scale(0.65); }
   18%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -165%) scale(0.96); }
+}
+
+@keyframes rtdkClearBonusHold {
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -20%) scale(0.64); }
+  14%  { opacity: 1; transform: translate(var(--tx, -50%), -60%) scale(1.12); }
+  24%  { opacity: 1; transform: translate(var(--tx, -50%), -56%) scale(1.0); }
+  78%  { opacity: 1; transform: translate(var(--tx, -50%), -68%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -94%) scale(0.95); }
 }
 
 @keyframes rtdkQuipHold {
@@ -455,6 +475,34 @@ html, body {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
+}
+
+#hud-stage.is-stage-pulse {
+  animation: rtdkHudStagePulse 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes rtdkHudStagePulse {
+  0% {
+    transform: scale(1);
+    color: #fbbf24;
+    background-color: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.28);
+    box-shadow: 0 0 0 rgba(251, 191, 36, 0);
+  }
+  32% {
+    transform: scale(1.14);
+    color: #fef08a;
+    background-color: rgba(251, 191, 36, 0.36);
+    border-color: rgba(253, 224, 71, 0.85);
+    box-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+  }
+  100% {
+    transform: scale(1);
+    color: #fbbf24;
+    background-color: rgba(251, 191, 36, 0.14);
+    border-color: rgba(251, 191, 36, 0.28);
+    box-shadow: 0 0 0 rgba(251, 191, 36, 0);
+  }
 }
 
 #hud-hearts {

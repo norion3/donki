@@ -1,8 +1,8 @@
 /**
  * materials.js
- * @version v1.2 (InstancedMesh GPU Buffer Dispose Support - Phase 4)
+ * @version v1.3 (100m Rivet Cyan-White Complementary Highlight - Phase 5)
  * @changes
- *   - disposeHierarchy() にて obj.isInstancedMesh 判定時に obj.dispose() を呼び出す解放処理を追加し、InstancedMesh の instanceMatrix 等 GPU バッファリークを防止
+ *   - 100m ステージの光るボルト杭（createRivetMesh）のボルト頭部・シャフト・周囲グローリングを、暖色系アンバー床から一目で際立つシアン白補色ハイライトへ刷新
  *
  * Tier 2 機構モジュール：Three.js 単一エントリ・GPUリソース共有キャッシュ・全3Dメッシュ生成工場
  */
@@ -524,20 +524,20 @@ export function createJackMesh() {
 }
 
 /**
- * 6) 光るボルト杭（Rivet）メッシュ生成（100m 8本杭抜きステージ用）
+ * 6) 光るボルト杭（Rivet）メッシュ生成（100m 8本杭抜きステージ用・シアン白補色ハイライト）
  * @returns {THREE.Group}
  */
 export function createRivetMesh() {
   const group = new THREE.Group();
 
-  // 六角ボルト頭部
+  // 六角ボルト頭部（暖色系アンバー床から際立つシアン白ハイライト）
   const headGeo = getSharedCylinderGeo(0.30, 0.30, 0.24, 6);
   const headMat = getSharedStandardMat('rivet_head', {
-    color: 0xfef08a,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.72,
-    metalness: 0.7,
-    roughness: 0.22
+    color: 0xe0f2fe,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 0.88,
+    metalness: 0.65,
+    roughness: 0.18
   });
   const head = new THREE.Mesh(headGeo, headMat);
   head.position.y = 0.14;
@@ -547,24 +547,26 @@ export function createRivetMesh() {
   // 床面へ差し込まれているシャフト部
   const shaftGeo = getSharedCylinderGeo(0.14, 0.14, 0.38, 10);
   const shaftMat = getSharedStandardMat('rivet_shaft', {
-    color: 0xd97706,
-    metalness: 0.65,
-    roughness: 0.35
+    color: 0x0891b2,
+    emissive: 0x0e7490,
+    emissiveIntensity: 0.35,
+    metalness: 0.7,
+    roughness: 0.3
   });
   const shaft = new THREE.Mesh(shaftGeo, shaftMat);
   shaft.position.y = -0.14;
   group.add(shaft);
 
-  // 周囲の視認用グローリング（entity.js で脈動）
+  // 周囲の視認用グローリング（entity.js で脈動・開始ウェーブ誘導）
   const ringGeo = getSharedGeometry('rivet_glow_ring', () => {
     const g = new THREE.TorusGeometry(0.39, 0.04, 8, 18);
     g.rotateX(Math.PI / 2);
     return g;
   });
   const ringMat = getSharedBasicMat('rivet_ring_basic', {
-    color: 0xfde047,
+    color: 0x67e8f9,
     transparent: true,
-    opacity: 0.85
+    opacity: 0.92
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.name = 'rivet-glow';

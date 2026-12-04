@@ -1,10 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.10 (Smooth Ladder Side-Exit & Same-Ladder Regrab CD, 0.10s Punch Buffer & Boss Abduction Stage Clear - Phase 9)
+ * @version v1.11 (sessionId Lifecycle Unification, Simple Rivet Progress Label with Center Floor Tremor & Clear Bonus 3D Tracking - Phase 12)
  * @changes
- *   - はしご上下端の横スムーズ離脱条件を 0.36u・absMx > 0.50 && absMx > absMy * 1.15 へ緩和し、誤即離脱を防ぐ方向ガード（上端 my >= -0.15 / 下端 my <= 0.15）と直前同一はしご限定の再吸着クールダウン（0.22 秒）を追加
- *   - 0.10 秒のパンチ先行入力バッファ（punchBufferTimer）を追加し、はしご吸着・被弾・安全復帰・クリア・ゲームオーバー・ステージ開始時に確実にクリアして暴発を防止
- *   - triggerStageClear() にて presentation.js の initStageClearSequence(def) を呼び出す構成へ切替し、25m / 50m / 75m のボス Death モーション再生を廃止（ボス急襲・ハート割れ・ヒロイン拉致演出へ接続）
+ *   - ステージ開始・リトライ・デバッグワープ検知を gameState.sessionId 基準へ一本化し、開始直後の即リトライでも入力バッファ・はしご再吸着保護の初期化漏れをゼロ化
+ *   - checkPlayerRivetPull() の 100m 杭抜き表示をシンプルな「1/8 +300」形式へ短縮し、1〜7本目引き抜き時に中央床ガタつき微振動演出タイマー stageRuntime.rivetTremorTimer = 0.22 を発火
+ *   - triggerStageClear() および triggerRivetCollapseClear() のクリアボーナス／ノーダメージボーナスのトーンを 3D 追従対応の clearbonus / nodmgbonus へ変更
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -120,9 +120,9 @@ let punchBufferTimer = 0;
 let lastExitedLadder = null;
 let ladderRegrabCooldown = 0;
 
-/** ステージ開始・リトライ・デバッグワープ検知用ガード */
+/** ステージ開始・即リトライ・デバッグワープ検知用ガード（gameState.sessionId 一本化） */
+let lastPlayerSessionId = -1;
 let lastPlayerStageDef = null;
-let lastPlayerElapsedSec = -1;
 
 /**
  * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < 0.72）にあるか判定
@@ -506,21 +506,21 @@ export function triggerStageClear() {
   gameState.isWaitingStart = false;
   gameState.hudDirty = true;
 
-  // 周回別ステージクリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外）
+  // 周回別ステージクリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従）
   const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
   const stageBase = SCORE_VALUES.STAGE_CLEAR_BASE + extraLoops * SCORE_VALUES.STAGE_CLEAR_LOOP_STEP;
   const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
   const clearBonus = stageBase + timeBonus;
-  addScore(clearBonus, player.x, player.y + 0.65, `CLEAR +${clearBonus}!`, 'pink', false);
+  addScore(clearBonus, player.x, player.y + 0.65, `CLEAR +${clearBonus}!`, 'clearbonus', false);
 
-  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.25）で加算表示
+  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.25）で加算表示（3D追従）
   if (!stageRuntime.tookDamageInStage) {
     addScore(
       SCORE_VALUES.NO_DAMAGE_BONUS,
       player.x,
       player.y + 1.25,
       `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
-      'emerald',
+      'nodmgbonus',
       false
     );
   }
@@ -575,21 +575,21 @@ export function triggerRivetCollapseClear() {
   gameState.shakeTimer = 0.42;
   gameState.hudDirty = true;
 
-  // 周回別周回クリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外） ＋ HP+1回復
+  // 周回別周回クリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従） ＋ HP+1回復
   const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
   const loopBase = SCORE_VALUES.LOOP_CLEAR_BONUS + extraLoops * SCORE_VALUES.LOOP_CLEAR_LOOP_STEP;
   const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
   const loopBonus = loopBase + timeBonus;
-  addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.9, `LOOP CLEAR +${loopBonus}!`, 'yellow', false);
+  addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.9, `LOOP CLEAR +${loopBonus}!`, 'clearbonus', false);
 
-  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.50）で加算表示
+  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.50）で加算表示（3D追従）
   if (!stageRuntime.tookDamageInStage) {
     addScore(
       SCORE_VALUES.NO_DAMAGE_BONUS,
       bossCtrl.x,
       bossCtrl.y + 1.5,
       `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
-      'emerald',
+      'nodmgbonus',
       false
     );
   }
@@ -703,9 +703,10 @@ function checkPlayerRivetPull(punchBox) {
       r.holeDelay = 0;
       applyRivetPulledVisual(r);
     } else {
-      // 1〜7本目：ボルト即消失＋床プラグ遅延崩落で自爆落下を根絶
+      // 1〜7本目：ボルト即消失＋床プラグ遅延崩落＋中央床ガタつき微振動（文字ゼロ直感伝達）
       r.holeOpen = false;
       r.holeDelay = RIVET_HOLE_DELAY_SEC;
+      stageRuntime.rivetTremorTimer = 0.22;
       applyRivetPulledVisual(r);
       const plugGroup = world3D.rivetPlugMap ? world3D.rivetPlugMap.get(r.id) : null;
       if (plugGroup) {
@@ -719,7 +720,7 @@ function checkPlayerRivetPull(punchBox) {
       SCORE_VALUES.RIVET_PULL,
       r.x,
       r.y + 0.35,
-      `RIVET ${stageRuntime.pulledRivetCount}/${totalRivets}! +${SCORE_VALUES.RIVET_PULL}`,
+      `${stageRuntime.pulledRivetCount}/${totalRivets} +${SCORE_VALUES.RIVET_PULL}`,
       'yellow'
     );
 
@@ -747,9 +748,10 @@ export function updatePlayer(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (safeDt <= 0) return;
 
-  // ステージ開始・リトライ・デバッグワープ時に一時入力バッファ＆はしご再吸着保護を安全初期化
-  const curElapsed = safeFinite(gameState.elapsedStageSec, 0);
-  if (stageDef !== lastPlayerStageDef || curElapsed < lastPlayerElapsedSec - 0.001) {
+  // ステージ開始・即リトライ・デバッグワープ時に一時入力バッファ＆はしご再吸着保護を sessionId 連動で確実初期化
+  const curSessionId = Math.floor(safeFinite(gameState.sessionId, 0));
+  if (curSessionId !== lastPlayerSessionId || stageDef !== lastPlayerStageDef) {
+    lastPlayerSessionId = curSessionId;
     lastPlayerStageDef = stageDef;
     punchBufferTimer = 0;
     lastExitedLadder = null;
@@ -758,7 +760,6 @@ export function updatePlayer(dt) {
     airVisualOffsetY = 0;
     stepSoundTimer = 0;
   }
-  lastPlayerElapsedSec = curElapsed;
 
   // 100m 遅延崩落タイマーを床判定と同一ステップで同期更新
   updateRivetHoleDelays(safeDt);

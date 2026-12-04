@@ -1,8 +1,11 @@
 /**
  * world.js
- * @version v1.5 (Floating Hyper Battery Initial Spawn - Phase 3)
+ * @version v1.6 (Giant Boss Dual Escape Ladders, PMREM RenderTarget Dispose, Retractable Ladder Glow Sync & 100m Center Floor Tremor - Phase 6)
  * @changes
- *   - populateStageEntities() にて stageDef.batteries に定義された空中ハイパー電池を初期スポーン（spawnPickupEntity('battery', bt.x, bt.y)）する処理を追加
+ *   - buildStageWorld() へ 25m / 50m / 75m 用の巨体用 2 本脱出ハシゴ（stageDef.escapeLadders・奥 z = -0.48・鋼鉄ブルーグレー・専用 InstancedMesh 横木バッチ）の構築処理を追加
+ *   - buildSceneEnvironment() で PMREM の WebGLRenderTarget を world3D.envRenderTarget として保持し、再構築時に旧 RenderTarget を dispose() して FBO リークを解消
+ *   - 50m 電動伸縮はしごの接続状態（ratio >= 0.90）に連動した発光／暗色マテリアル切替を updateStageVisuals() および rebuildStageAfterContextRestore() へ追加
+ *   - updateStageVisuals() へ 100m 杭抜き時の中央床ガタつき微振動演出（stageRuntime.rivetTremorTimer）を追加
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -76,6 +79,7 @@ export const world3D = {
   containerEl: null,
   dirLight: null,
   pmremGenerator: null,
+  envRenderTarget: null,
   envTexture: null,
 
   /** ルートシーングループ */
@@ -237,12 +241,16 @@ export function updateParticles(dt) {
  * ========================================================================== */
 
 /**
- * 環境マップ（RoomEnvironment）を安全に構築・適用
+ * 環境マップ（RoomEnvironment）を安全に構築・適用（旧 WebGLRenderTarget も確実に dispose）
  */
 function buildSceneEnvironment() {
   if (!world3D.renderer || !world3D.scene) return;
   try {
-    if (world3D.envTexture) {
+    if (world3D.envRenderTarget) {
+      world3D.envRenderTarget.dispose();
+      world3D.envRenderTarget = null;
+      world3D.envTexture = null;
+    } else if (world3D.envTexture) {
       world3D.envTexture.dispose();
       world3D.envTexture = null;
     }
@@ -254,6 +262,7 @@ function buildSceneEnvironment() {
     const roomEnv = new RoomEnvironment();
     const rt = pmrem.fromScene(roomEnv, 0.04);
     world3D.pmremGenerator = pmrem;
+    world3D.envRenderTarget = rt;
     world3D.envTexture = rt.texture;
     world3D.scene.environment = rt.texture;
     roomEnv.dispose();
@@ -785,6 +794,30 @@ function buildConveyorVisualStrip(fl) {
 }
 
 /**
+ * 50m 電動伸縮はしごの接続状態（ratio >= 0.90）に応じた発光／暗色マテリアルを同期
+ * @param {object} rl stageRuntime.retractableLadders エントリ
+ * @param {boolean} isConnected
+ */
+function syncRetractableLadderVisualState(rl, isConnected) {
+  if (!rl || rl.isConnected === isConnected) return;
+  rl.isConnected = isConnected;
+
+  const railMat = isConnected ? rl.railMatOn : rl.railMatOff;
+  const rungMat = isConnected ? rl.rungMatOn : rl.rungMatOff;
+
+  if (rl.railMeshes) {
+    for (let i = 0; i < rl.railMeshes.length; i++) {
+      rl.railMeshes[i].material = railMat;
+    }
+  }
+  if (rl.rungMeshes) {
+    for (let i = 0; i < rl.rungMeshes.length; i++) {
+      rl.rungMeshes[i].material = rungMat;
+    }
+  }
+}
+
+/**
  * 固定はしご・50m 電動伸縮はしごの 3D ジオメトリを構築
  * @param {object} lad
  * @param {number} ladIndex
@@ -794,13 +827,13 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
   const h = Math.max(0.5, lad.yTop - lad.yBottom);
   const isRetract = Boolean(lad.retractable);
 
-  const railMat = isRetract
-    ? getSharedStandardMat('ladder_retract_rail', {
+  const railMatOn = isRetract
+    ? getSharedStandardMat('ladder_retract_rail_on', {
         color: 0xfacc15,
-        emissive: 0xd97706,
-        emissiveIntensity: 0.35,
+        emissive: 0xeab308,
+        emissiveIntensity: 0.62,
         metalness: 0.55,
-        roughness: 0.3
+        roughness: 0.26
       })
     : getSharedStandardMat('ladder_rail', {
         color: 0x38bdf8,
@@ -810,8 +843,14 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
         roughness: 0.3
       });
 
-  const rungMat = isRetract
-    ? getSharedStandardMat('ladder_retract_rung', { color: 0xfef08a, metalness: 0.45, roughness: 0.3 })
+  const rungMatOn = isRetract
+    ? getSharedStandardMat('ladder_retract_rung_on', {
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 0.42,
+        metalness: 0.45,
+        roughness: 0.28
+      })
     : getSharedStandardMat('ladder_rung', { color: 0xe0f2fe, metalness: 0.4, roughness: 0.35 });
 
   const ladRoot = new THREE.Group();
@@ -821,7 +860,7 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
     // 固定はしご
     const railGeo = getSharedCylinderGeo(0.048, 0.048, h + 0.14, 8);
     [-0.27, 0.27].forEach((rx) => {
-      const rail = new THREE.Mesh(railGeo, railMat);
+      const rail = new THREE.Mesh(railGeo, railMatOn);
       rail.position.set(rx, h * 0.5, 0);
       ladRoot.add(rail);
     });
@@ -840,22 +879,40 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
       });
       for (let r = 0; r < rungCount; r++) {
         const ry = 0.20 + (r / rungCount) * (h - 0.26);
-        const rung = new THREE.Mesh(rungGeo, rungMat);
+        const rung = new THREE.Mesh(rungGeo, rungMatOn);
         rung.position.set(0, ry, 0);
         ladRoot.add(rung);
       }
     }
     world3D.stageGroup.add(ladRoot);
   } else {
-    // 50m 電動伸縮はしご：2段構造（下部固定 52%・上部可動 54%・重なり 6%）で物理下限 0.54 と完全一致
+    // 50m 電動伸縮はしご：2段構造（下部固定 52%・上部可動 54%・重なり 6%）＋接続状態発光切替
+    const railMatOff = getSharedStandardMat('ladder_retract_rail_off', {
+      color: 0x78716c,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      metalness: 0.45,
+      roughness: 0.52
+    });
+    const rungMatOff = getSharedStandardMat('ladder_retract_rung_off', {
+      color: 0x94a3b8,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      metalness: 0.35,
+      roughness: 0.55
+    });
+
     const lowerH = h * 0.52;
     const upperH = h * 0.54;
+    const railMeshes = [];
+    const rungMeshes = [];
 
     const lowerRailGeo = getSharedCylinderGeo(0.054, 0.054, lowerH, 8);
     [-0.29, 0.29].forEach((rx) => {
-      const rail = new THREE.Mesh(lowerRailGeo, railMat);
+      const rail = new THREE.Mesh(lowerRailGeo, railMatOn);
       rail.position.set(rx, lowerH * 0.5, 0);
       ladRoot.add(rail);
+      railMeshes.push(rail);
     });
 
     const rungGeo = getSharedGeometry('ladder_rung_cyl', () => {
@@ -865,25 +922,28 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
     });
     const lowerRungs = Math.max(2, Math.floor(lowerH / 0.38));
     for (let r = 0; r < lowerRungs; r++) {
-      const rung = new THREE.Mesh(rungGeo, rungMat);
+      const rung = new THREE.Mesh(rungGeo, rungMatOn);
       rung.position.set(0, 0.18 + (r / lowerRungs) * (lowerH - 0.22), 0);
       ladRoot.add(rung);
+      rungMeshes.push(rung);
     }
 
     // 上部スライド可動部
     const slideGroup = new THREE.Group();
     const upperRailGeo = getSharedCylinderGeo(0.044, 0.044, upperH, 8);
     [-0.25, 0.25].forEach((rx) => {
-      const rail = new THREE.Mesh(upperRailGeo, railMat);
+      const rail = new THREE.Mesh(upperRailGeo, railMatOn);
       rail.position.set(rx, upperH * 0.5, 0);
       slideGroup.add(rail);
+      railMeshes.push(rail);
     });
 
     const upperRungs = Math.max(3, Math.floor(upperH / 0.38));
     for (let r = 0; r < upperRungs; r++) {
-      const rung = new THREE.Mesh(rungGeo, rungMat);
+      const rung = new THREE.Mesh(rungGeo, rungMatOn);
       rung.position.set(0, 0.18 + (r / upperRungs) * (upperH - 0.22), 0);
       slideGroup.add(rung);
+      rungMeshes.push(rung);
     }
 
     ladRoot.add(slideGroup);
@@ -895,8 +955,88 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
       slideGroup,
       minSlideY: 0,
       maxSlideY: h - upperH,
-      ratio: 1.0
+      ratio: 1.0,
+      isConnected: null,
+      railMeshes,
+      rungMeshes,
+      railMatOn,
+      railMatOff,
+      rungMatOn,
+      rungMatOff
     });
+  }
+}
+
+/**
+ * 25m / 50m / 75m 巨体ボス拉致演出専用の 2 本脱出ハシゴ（装飾のみ・奥 z = -0.48・鋼鉄ブルーグレー）を構築
+ * ※プレイ用はしご（ladders）とは完全分離し、横木は専用 InstancedMesh 1 個へ一括バッチ
+ * @param {Array<object>} escapeLadders
+ */
+function buildEscapeLadders(escapeLadders) {
+  if (!Array.isArray(escapeLadders) || escapeLadders.length === 0) return;
+
+  const railMat = getSharedStandardMat('escape_ladder_rail_steel', {
+    color: 0x475569,
+    metalness: 0.58,
+    roughness: 0.44
+  });
+  const rungMat = getSharedStandardMat('escape_ladder_rung_steel', {
+    color: 0x64748b,
+    metalness: 0.48,
+    roughness: 0.48
+  });
+
+  const rungPositions = [];
+  let rungWidthRef = 0.48;
+
+  for (let i = 0; i < escapeLadders.length; i++) {
+    const el = escapeLadders[i];
+    const h = Math.max(2.0, safeFinite(el.height, 7.5));
+    const z = safeFinite(el.z, -0.48);
+    const spacing = safeFinite(el.spacing, 0.36);
+    const width = safeFinite(el.width, 0.48);
+    const halfW = width * 0.5;
+    rungWidthRef = width;
+
+    const railGeo = getSharedCylinderGeo(0.044, 0.044, h, 8);
+    const rungCount = Math.max(8, Math.floor(h / 0.42));
+    const subCenterOffsets = [-spacing, spacing];
+
+    for (let s = 0; s < subCenterOffsets.length; s++) {
+      const subX = el.centerX + subCenterOffsets[s];
+      [-halfW, halfW].forEach((rx) => {
+        const rail = new THREE.Mesh(railGeo, railMat);
+        rail.position.set(subX + rx, el.yBottom + h * 0.5, z);
+        world3D.stageGroup.add(rail);
+      });
+
+      for (let r = 0; r < rungCount; r++) {
+        const ry = el.yBottom + 0.24 + (r / rungCount) * (h - 0.34);
+        rungPositions.push(subX, ry, z);
+      }
+    }
+  }
+
+  if (rungPositions.length > 0) {
+    const rungCount = rungPositions.length / 3;
+    const rungLen = rungWidthRef + 0.04;
+    const rungGeo = getSharedGeometry(`escape_ladder_rung_${Math.round(rungLen * 1000)}`, () => {
+      const g = new THREE.CylinderGeometry(0.032, 0.032, rungLen, 8);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    });
+    const rungInst = new THREE.InstancedMesh(rungGeo, rungMat, rungCount);
+    rungInst.frustumCulled = false;
+    _instDummy.rotation.set(0, 0, 0);
+    _instDummy.scale.set(1, 1, 1);
+    for (let idx = 0; idx < rungCount; idx++) {
+      const base = idx * 3;
+      _instDummy.position.set(rungPositions[base], rungPositions[base + 1], rungPositions[base + 2]);
+      _instDummy.updateMatrix();
+      rungInst.setMatrixAt(idx, _instDummy.matrix);
+    }
+    rungInst.instanceMatrix.needsUpdate = true;
+    world3D.stageGroup.add(rungInst);
   }
 }
 
@@ -992,6 +1132,16 @@ export function clearStageWorld() {
   if (world3D.stageGroup) {
     disposeHierarchy(world3D.stageGroup);
     world3D.stageGroup.clear();
+  }
+
+  for (let i = 0; i < stageRuntime.retractableLadders.length; i++) {
+    const rl = stageRuntime.retractableLadders[i];
+    if (rl) {
+      rl.slideGroup = null;
+      rl.railMeshes = null;
+      rl.rungMeshes = null;
+      rl.ladder = null;
+    }
   }
 
   world3D.goalRingMesh = null;
@@ -1180,6 +1330,11 @@ export function buildStageWorld(stageDef) {
     world3D.stageGroup.add(rungInst);
   }
 
+  // 4c) 巨体ボス拉致演出専用の 2 本脱出ハシゴ構築（25m / 50m / 75m・物理完全分離）
+  if (Array.isArray(stageDef.escapeLadders) && stageDef.escapeLadders.length > 0) {
+    buildEscapeLadders(stageDef.escapeLadders);
+  }
+
   // 5) 25m タルの山（ボス横の装飾ピラミッド）
   if (stageDef.hasBarrelStack && Array.isArray(stageDef.barrelStack)) {
     const bossFloor = stageDef.floors[stageDef.boss.floorIdx];
@@ -1265,6 +1420,7 @@ export function rebuildStageAfterContextRestore() {
     if (rl.slideGroup) {
       rl.slideGroup.position.y = lerp(rl.minSlideY, rl.maxSlideY, ratio);
     }
+    syncRetractableLadderVisualState(rl, ratio >= 0.90);
   }
 
   if (stageRuntime.elevatorPlatforms.length > 0) {
@@ -1634,6 +1790,7 @@ export function openRivetHoleVisual(rivet) {
  * 100m 全8本杭抜き完了時に中央崩落セグメントの落下を開始させる
  */
 export function triggerCenterFloorCollapseVisual() {
+  stageRuntime.rivetTremorTimer = 0;
   for (let i = 0; i < world3D.collapsibleSegments.length; i++) {
     const seg = world3D.collapsibleSegments[i];
     seg.falling = true;
@@ -1729,7 +1886,7 @@ export function populateStageEntities(stageDef, fireballSpeedMul = 1.0) {
  * ========================================================================== */
 
 /**
- * ゴールリング・オイル炉の炎・50m コンベア帯＆伸縮はしご・100m 遅延崩落プラグ＆中央崩落のビジュアルを更新
+ * ゴールリング・オイル炉の炎・50m コンベア帯＆伸縮はしご・100m 遅延崩落プラグ＆中央床微振動／崩落のビジュアルを更新
  * @param {number} dt 秒
  * @param {number} simTimeSec 仮想時計（秒）
  */
@@ -1779,7 +1936,7 @@ export function updateStageVisuals(dt, simTimeSec) {
     }
   }
 
-  // 50m 電動伸縮はしごスライド位置同期
+  // 50m 電動伸縮はしごスライド位置＆接続発光同期（ratio >= 0.90 の間のみ明るく発光）
   for (let i = 0; i < stageRuntime.retractableLadders.length; i++) {
     const rl = stageRuntime.retractableLadders[i];
     const ratio = getLadderExtensionRatio(rl.ladder, t);
@@ -1787,6 +1944,7 @@ export function updateStageVisuals(dt, simTimeSec) {
     if (rl.slideGroup) {
       rl.slideGroup.position.y = lerp(rl.minSlideY, rl.maxSlideY, ratio);
     }
+    syncRetractableLadderVisualState(rl, ratio >= 0.90);
   }
 
   // 100m 遅延崩落中の杭プラグ点滅・ガタつき演出
@@ -1801,6 +1959,20 @@ export function updateStageVisuals(dt, simTimeSec) {
       plugGroup.position.y = baseY + Math.sin(t * 65.0 + r.id) * 0.035;
     } else if (plugGroup.visible) {
       plugGroup.visible = false;
+    }
+  }
+
+  // 100m 杭抜き時の中央床ガタつき微振動演出（rivetTremorTimer 駆動）
+  if (stageRuntime.rivetTremorTimer > 0 && !stageRuntime.isCollapsed && world3D.collapsibleSegments.length > 0) {
+    stageRuntime.rivetTremorTimer = Math.max(0, stageRuntime.rivetTremorTimer - safeDt);
+    const tremorActive = stageRuntime.rivetTremorTimer > 0;
+    const tremorAmp = tremorActive ? clamp(stageRuntime.rivetTremorTimer / 0.22, 0.25, 1.0) * 0.052 : 0;
+    for (let i = 0; i < world3D.collapsibleSegments.length; i++) {
+      const seg = world3D.collapsibleSegments[i];
+      if (!seg || seg.falling || !seg.group) continue;
+      seg.group.position.y = tremorActive
+        ? seg.baseY + Math.sin(t * 74.0 + i * 1.4) * tremorAmp
+        : seg.baseY;
     }
   }
 

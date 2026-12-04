@@ -1,9 +1,9 @@
 /**
  * audio.js
- * @version v1.2 (Clear Abduction Heart-Break 8bit SFX - Phase 3)
+ * @version v1.3 (32-Step 4-Bar BGM with 8bit Drums, Boss Stomp/Climb & Time-Warn SFX - Phase 4)
  * @changes
- *   - 25m / 50m / 75m ステージクリア時のボス急襲・ハート割れ演出用の切ない 8bit ひび割れ効果音 playHeartBreak() を追加
- *   - MIN_INTERVAL_MS へ heartBreak（180ms）を追加し、統合エクスポート sound オブジェクトへ playHeartBreak を公開
+ *   - 4 ステージ別 BGM（stage_0〜stage_3）およびハイパー専用曲（hyper）を 16 ステップ → 32 ステップ（4 小節 A-A'/B 展開）へ拡張し、軽量 8bit ドラムトラック（キック／スネア／ハイハット）を追加
+ *   - ボス登場・急襲・100m 激突用の重撃効果音 playBossStomp()、クリア拉致時の巨体用 2 本ハシゴ昇降重音 playBossClimb()、残りボーナス時間 1000 以下の控えめ警告音 playTimeWarn() を追加し、MIN_INTERVAL_MS と sound エクスポートへ登録
  *
  * Tier 1 基盤モジュール：GRAVITY iOS WebKit 最適化 Pure Web Audio API 動的音響エンジン
  */
@@ -65,93 +65,152 @@ const MIN_INTERVAL_MS = Object.freeze({
   jackBounce: 55,
   jackDrop: 140,
   bossFall: 260,
-  heartBreak: 180
+  heartBreak: 180,
+  bossStomp: 120,
+  bossClimb: 110,
+  timeWarn: 240
 });
 
 /**
- * 完全オリジナル 1981年アーケード風 8bit BGM シーケンス定義（8分音符×16ステップ）
- * - 通常4面は「余白のある低音ベース・オスティナート主体＋控えめな矩形波モチーフ」
+ * 完全オリジナル 1981年アーケード風 8bit BGM シーケンス定義（8分音符×32ステップ＝4小節展開）
+ * - 通常4面は「余白のある低音ベース・オスティナート主体＋控えめな矩形波モチーフ＋軽量8bitドラム」
  * - ハイパー専用曲は 168 BPM の高揚感あるアップテンポ・ドライブ構成
+ * - drum 定義：0=休符 / 1=キック / 2=スネア / 3=ハイハット
  */
 const BGM_TRACKS = Object.freeze({
-  // 25m IRON GIRDERS（132 BPM：半音階を交えた不穏で軽快なウォーキングベース＋控えめモチーフ）
+  // 25m IRON GIRDERS（132 BPM：半音階ウォーキングベース＋4小節フレーズ展開）
   stage_0: Object.freeze({
     bpm: 132,
     bassGain: 0.09,
     leadGain: 0.048,
+    drumGain: 0.042,
     bassType: 'triangle',
     leadType: 'square',
     bass: Object.freeze([
       164.81, 0, 196.00, 207.65, 220.00, 0, 196.00, 0,
-      164.81, 0, 174.61, 185.00, 196.00, 0, 185.00, 0
+      164.81, 0, 174.61, 185.00, 196.00, 0, 185.00, 0,
+      164.81, 0, 196.00, 207.65, 246.94, 0, 220.00, 0,
+      196.00, 0, 185.00, 174.61, 164.81, 0, 146.83, 0
     ]),
     lead: Object.freeze([
       0, 0, 0, 0, 440.00, 0, 392.00, 0,
-      0, 0, 0, 0, 493.88, 0, 392.00, 0
+      0, 0, 0, 0, 493.88, 0, 392.00, 0,
+      0, 0, 392.00, 0, 523.25, 0, 493.88, 0,
+      440.00, 0, 392.00, 0, 329.63, 0, 0, 0
+    ]),
+    drum: Object.freeze([
+      1, 0, 3, 0, 2, 0, 3, 0,
+      1, 0, 3, 0, 2, 0, 3, 3,
+      1, 0, 3, 0, 2, 0, 3, 0,
+      1, 0, 1, 0, 2, 0, 2, 0
     ])
   }),
-  // 50m CONVEYOR FACTORY（134 BPM：機械的シンコペーションの反復ベース＋工場ビープモチーフ）
+  // 50m CONVEYOR FACTORY（134 BPM：機械的シンコペーションベース＋工場ビープ4小節展開）
   stage_1: Object.freeze({
     bpm: 134,
     bassGain: 0.09,
     leadGain: 0.048,
+    drumGain: 0.042,
     bassType: 'triangle',
     leadType: 'square',
     bass: Object.freeze([
       174.61, 0, 220.00, 0, 174.61, 207.65, 220.00, 0,
-      196.00, 0, 233.08, 0, 220.00, 0, 174.61, 0
+      196.00, 0, 233.08, 0, 220.00, 0, 174.61, 0,
+      174.61, 0, 220.00, 0, 261.63, 0, 233.08, 0,
+      220.00, 0, 196.00, 174.61, 164.81, 0, 196.00, 0
     ]),
     lead: Object.freeze([
       0, 0, 523.25, 0, 0, 0, 440.00, 0,
-      0, 0, 587.33, 0, 0, 523.25, 0, 0
+      0, 0, 587.33, 0, 0, 523.25, 0, 0,
+      0, 0, 523.25, 0, 659.25, 0, 587.33, 0,
+      0, 523.25, 0, 440.00, 392.00, 0, 0, 0
+    ]),
+    drum: Object.freeze([
+      1, 3, 0, 3, 2, 0, 3, 0,
+      1, 3, 0, 1, 2, 0, 3, 0,
+      1, 3, 0, 3, 2, 0, 3, 3,
+      1, 0, 2, 0, 1, 3, 2, 0
     ])
   }),
-  // 75m ELEVATOR SHAFT（130 BPM：昇降アルペジオ＋弾むエレベーターベース）
+  // 75m ELEVATOR SHAFT（130 BPM：昇降アルペジオ＋弾むエレベーターベース4小節展開）
   stage_2: Object.freeze({
     bpm: 130,
     bassGain: 0.09,
     leadGain: 0.048,
+    drumGain: 0.040,
     bassType: 'triangle',
     leadType: 'square',
     bass: Object.freeze([
       196.00, 0, 246.94, 0, 293.66, 0, 246.94, 0,
-      220.00, 0, 261.63, 0, 293.66, 0, 220.00, 0
+      220.00, 0, 261.63, 0, 293.66, 0, 220.00, 0,
+      196.00, 0, 246.94, 0, 329.63, 0, 293.66, 0,
+      261.63, 0, 246.94, 0, 220.00, 0, 196.00, 0
     ]),
     lead: Object.freeze([
       0, 0, 0, 392.00, 0, 493.88, 0, 0,
-      0, 0, 0, 440.00, 0, 392.00, 0, 0
+      0, 0, 0, 440.00, 0, 392.00, 0, 0,
+      0, 0, 493.88, 0, 587.33, 0, 493.88, 0,
+      0, 523.25, 0, 493.88, 440.00, 0, 0, 0
+    ]),
+    drum: Object.freeze([
+      1, 0, 3, 0, 2, 0, 3, 0,
+      1, 0, 3, 3, 2, 0, 3, 0,
+      1, 0, 3, 0, 2, 0, 3, 0,
+      1, 0, 3, 0, 2, 3, 2, 0
     ])
   }),
-  // 100m RIVET TOWER（140 BPM：最終決戦の切迫マイナーリフ＋細かいパルスリズム）
+  // 100m RIVET TOWER（140 BPM：最終決戦の切迫マイナーリフ＋緊迫4小節展開）
   stage_3: Object.freeze({
     bpm: 140,
     bassGain: 0.092,
     leadGain: 0.050,
+    drumGain: 0.045,
     bassType: 'triangle',
     leadType: 'square',
     bass: Object.freeze([
       220.00, 220.00, 0, 233.08, 261.63, 0, 233.08, 0,
-      220.00, 0, 196.00, 220.00, 293.66, 0, 261.63, 0
+      220.00, 0, 196.00, 220.00, 293.66, 0, 261.63, 0,
+      220.00, 220.00, 0, 261.63, 293.66, 0, 261.63, 0,
+      246.94, 0, 220.00, 196.00, 185.00, 0, 196.00, 0
     ]),
     lead: Object.freeze([
       0, 0, 523.25, 0, 0, 493.88, 0, 0,
-      440.00, 0, 0, 0, 587.33, 0, 523.25, 0
+      440.00, 0, 0, 0, 587.33, 0, 523.25, 0,
+      0, 0, 659.25, 0, 0, 587.33, 0, 0,
+      523.25, 0, 493.88, 0, 440.00, 0, 392.00, 0
+    ]),
+    drum: Object.freeze([
+      1, 3, 1, 3, 2, 0, 3, 1,
+      1, 3, 0, 3, 2, 0, 3, 3,
+      1, 3, 1, 3, 2, 0, 3, 1,
+      1, 0, 2, 3, 2, 1, 2, 0
     ])
   }),
-  // HYPER POWER（168 BPM：高揚感のある高速専用ループ・残り1.5秒でピッチ＆テンポ上昇）
+  // HYPER POWER（168 BPM：高揚感のある高速32ステップ専用ループ・残り1.5秒でピッチ＆テンポ上昇）
   hyper: Object.freeze({
     bpm: 168,
     bassGain: 0.095,
     leadGain: 0.055,
+    drumGain: 0.050,
     bassType: 'triangle',
     leadType: 'square',
     bass: Object.freeze([
       261.63, 0, 329.63, 0, 392.00, 0, 329.63, 0,
-      293.66, 0, 349.23, 0, 392.00, 0, 329.63, 0
+      293.66, 0, 349.23, 0, 392.00, 0, 329.63, 0,
+      261.63, 0, 329.63, 0, 392.00, 0, 440.00, 0,
+      392.00, 0, 349.23, 0, 329.63, 0, 293.66, 0
     ]),
     lead: Object.freeze([
       523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 587.33,
-      587.33, 698.46, 880.00, 698.46, 783.99, 659.25, 587.33, 659.25
+      587.33, 698.46, 880.00, 698.46, 783.99, 659.25, 587.33, 659.25,
+      523.25, 659.25, 783.99, 880.00, 1046.50, 880.00, 783.99, 659.25,
+      880.00, 783.99, 698.46, 659.25, 587.33, 659.25, 783.99, 659.25
+    ]),
+    drum: Object.freeze([
+      1, 3, 2, 3, 1, 3, 2, 3,
+      1, 3, 2, 3, 1, 1, 2, 3,
+      1, 3, 2, 3, 1, 3, 2, 3,
+      1, 3, 2, 1, 2, 3, 2, 2
     ])
   })
 });
@@ -184,6 +243,7 @@ let collisionDensity = 0;
 let lastDensityWallMs = 0;
 let duckingUntilWallMs = 0;
 let stepParity = 0;
+let bossClimbParity = 0;
 
 /** 持続ループ管理用セット（拡張・離脱時一括停止用） */
 const activeLoopHandles = new Set();
@@ -432,7 +492,7 @@ const bgmLoopHandle = Object.freeze({
 });
 
 /**
- * 1ステップ分の 8bit BGM ノートを Web Audio クロックへ先行予約
+ * 1ステップ分の 8bit BGM ノート（ベース・リード・軽量8bitドラム）を Web Audio クロックへ先行予約
  * @param {AudioContext} ctx
  * @param {AudioNode} dest
  * @param {object} track
@@ -471,6 +531,48 @@ function scheduleBgmStep(ctx, dest, track, stepIdx, noteTime, stepDur, isWarn) {
       filterFreq: 2100,
       startTime: noteTime
     });
+  }
+
+  const drumHit = track.drum ? (track.drum[stepIdx] || 0) : 0;
+  if (drumHit > 0) {
+    const drumBaseGain = safeFinite(track.drumGain, 0.042) * duckScale;
+    if (drumHit === 1) {
+      // 軽量 8bit キック（iPhone スピーカー再生帯域最適化）
+      scheduleTone(ctx, dest, {
+        type: 'triangle',
+        freq: 175,
+        endFreq: 82,
+        duration: 0.055,
+        attack: 0.002,
+        gain: drumBaseGain * 1.45,
+        filterFreq: 750,
+        startTime: noteTime
+      });
+    } else if (drumHit === 2) {
+      // 軽量 8bit スネア
+      scheduleNoise(ctx, dest, {
+        filterType: 'bandpass',
+        freq: 1850,
+        endFreq: 900,
+        q: 1.1,
+        duration: 0.048,
+        attack: 0.002,
+        gain: drumBaseGain * 1.05,
+        startTime: noteTime
+      });
+    } else if (drumHit === 3) {
+      // 軽量 8bit ハイハット
+      scheduleNoise(ctx, dest, {
+        filterType: 'highpass',
+        freq: 2350,
+        endFreq: 2350,
+        q: 0.8,
+        duration: 0.022,
+        attack: 0.002,
+        gain: drumBaseGain * 0.52,
+        startTime: noteTime
+      });
+    }
   }
 }
 
@@ -976,10 +1078,11 @@ export function resetAudioRuntime() {
   collisionDensity = 0;
   duckingUntilWallMs = 0;
   stepParity = 0;
+  bossClimbParity = 0;
 }
 
 /* ============================================================================
- * 7. 全19種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
+ * 7. 全22種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
  * ========================================================================== */
 
 /** 1) ジャンプ */
@@ -1335,6 +1438,102 @@ export function playHeartBreak() {
   });
 }
 
+/** 20) ボス専用重撃音（OP登場着地・クリア急襲着地・100m激突用：主役音） */
+export function playBossStomp() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('bossStomp')) return;
+  triggerLeadDucking(260);
+  const t = a.ctx.currentTime;
+  const bodyHz = computeBodyFreq(170);
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: bodyHz,
+    endFreq: Math.max(76, bodyHz * 0.42),
+    duration: 0.20,
+    attack: 0.003,
+    gain: 0.30,
+    filterFreq: 920,
+    startTime: t
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'square',
+    freq: 148,
+    endFreq: 72,
+    duration: 0.14,
+    attack: 0.003,
+    gain: 0.16,
+    filterFreq: 680,
+    startTime: t
+  });
+  scheduleNoise(a.ctx, a.dest, {
+    filterType: 'lowpass',
+    freq: 760,
+    endFreq: 220,
+    q: 0.9,
+    duration: 0.16,
+    attack: 0.002,
+    gain: 0.24,
+    startTime: t
+  });
+}
+
+/** 21) クリア拉致時の巨体用 2 本脱出ハシゴ昇降重音（左右交互ピッチ） */
+export function playBossClimb() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('bossClimb')) return;
+  const t = a.ctx.currentTime;
+  bossClimbParity = (bossClimbParity + 1) & 1;
+  const baseHz = bossClimbParity === 0 ? 168 : 196;
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: baseHz,
+    endFreq: baseHz * 1.15,
+    duration: 0.075,
+    attack: 0.003,
+    gain: 0.17,
+    filterFreq: 1150,
+    startTime: t
+  });
+  scheduleNoise(a.ctx, a.dest, {
+    filterType: 'bandpass',
+    freq: 1300,
+    endFreq: 740,
+    q: 1.3,
+    duration: 0.045,
+    attack: 0.002,
+    gain: 0.10,
+    startTime: t
+  });
+}
+
+/** 22) 残りボーナス時間 1000 以下の控えめ警告音（脇役音・ダッキング対象） */
+export function playTimeWarn() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('timeWarn')) return;
+  const t = a.ctx.currentTime;
+  const mul = getSupportDuckingScale();
+  scheduleTone(a.ctx, a.dest, {
+    type: 'square',
+    freq: 987.77,
+    endFreq: 987.77,
+    duration: 0.045,
+    attack: 0.003,
+    gain: 0.075 * mul,
+    filterFreq: 2050,
+    startTime: t
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 1174.66,
+    endFreq: 1174.66,
+    duration: 0.055,
+    attack: 0.003,
+    gain: 0.072 * mul,
+    filterFreq: 2150,
+    startTime: t + 0.055
+  });
+}
+
 /* ============================================================================
  * 8. 統合オブジェクトエクスポート（既存呼び出し規約との親和性確保）
  * ========================================================================== */
@@ -1366,5 +1565,8 @@ export const sound = Object.freeze({
   playJackBounce,
   playJackDrop,
   playBossFall,
-  playHeartBreak
+  playHeartBreak,
+  playBossStomp,
+  playBossClimb,
+  playTimeWarn
 });

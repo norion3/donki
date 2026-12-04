@@ -1,9 +1,12 @@
 /**
  * constants.js
- * @version v1.9 (Arcade Clear Abduction Afterglow 2850ms & Opening Cutscene Duration - Phase 1)
+ * @version v1.10 (Extended Intro/Clear Afterglow, Stage Ready Grace & 75m L4/L5 Jack Speed Tuning - Phase 1)
  * @changes
- *   - 25m / 50m / 75m ステージクリア時の喜びダンス〜ボス急襲・ハート割れ・ヒロイン拉致演出に合わせて AFTERGLOW_CLEAR_MS を 1900 から 2850 へ更新
- *   - 初回起動オープニング演出の長さ定数 INTRO_CUTSCENE_SEC（2.55 秒）を追加
+ *   - 初回起動オープニング演出の長さ INTRO_CUTSCENE_SEC を 2.55 → 3.75 秒へ延長
+ *   - 25m / 50m / 75m ステージクリア余韻時間 AFTERGLOW_CLEAR_MS を 2850 → 4450 ms（喜び〜ボス急襲〜2本脱出ハシゴ登り〜見送り余韻）へ延長
+ *   - 100m 全杭抜き周回クリア余韻時間 AFTERGLOW_RIVET_COLLAPSE_MS を 4150 → 4550 ms へ延長
+ *   - 各ステージ開始直後の敵行動・タイマー初手猶予定数 STAGE_READY_GRACE_SEC（0.65 秒）を追加
+ *   - LOOP_DIFFICULTY の L4 / L5 75m ジャッキ速度倍率 jackSpeedMul を 1.35 / 1.46 → 1.30 / 1.36 へ調整（ゴールはしご真下直撃を解消）
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -119,14 +122,17 @@ export const FLOATING_BATTERY_BOB_AMP = 0.08;
 /** ゲームオーバー確定後、ダウン演出を見せてリザルトを出すまでの余韻時間（ms） */
 export const AFTERGLOW_GAMEOVER_MS = 2200;
 
-/** 通常ステージクリア後の喜びダンス〜ボス急襲・ハート割れ・ヒロイン拉致演出時間（ms） */
-export const AFTERGLOW_CLEAR_MS = 2850;
+/** 通常ステージクリア後の喜びダンス〜ボス急襲・ハート割れ・2本脱出ハシゴ拉致・見送り余韻時間（ms） */
+export const AFTERGLOW_CLEAR_MS = 4450;
 
 /** 100m 杭8本抜き後のボス大墜落〜6F自動合流〜周回クリア演出時間（ms） */
-export const AFTERGLOW_RIVET_COLLAPSE_MS = 4150;
+export const AFTERGLOW_RIVET_COLLAPSE_MS = 4550;
 
-/** 初回起動時オープニング演出（ボス挑発＆ヒロイン助け求め）の長さ（秒） */
-export const INTRO_CUTSCENE_SEC = 2.55;
+/** 初回起動時オープニング演出（ボス登場・威嚇・ヒロイン助け求め・開始余韻）の長さ（秒） */
+export const INTRO_CUTSCENE_SEC = 3.75;
+
+/** 各ステージ開始直後にボス攻撃・スポーナー・タイマー減算を猶予する初手時間（秒） */
+export const STAGE_READY_GRACE_SEC = 0.65;
 
 /** 100m 杭抜き時にボルト消失から床穴開放までの遅延崩落時間（秒） */
 export const RIVET_HOLE_DELAY_SEC = 0.48;
@@ -277,7 +283,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.34,
     conveyorSpeedMul: 1.38,
     jackInterval: 2.05,
-    jackSpeedMul: 1.35,
+    jackSpeedMul: 1.30,
     bonusCap: 5000,
     bonusIntervalSec: 1.32,
     bossThrowTempo: 1.24,
@@ -294,7 +300,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.45,
     conveyorSpeedMul: 1.48,
     jackInterval: 1.80,
-    jackSpeedMul: 1.46,
+    jackSpeedMul: 1.36,
     bonusCap: 5000,
     bonusIntervalSec: 1.22,
     bossThrowTempo: 1.32,

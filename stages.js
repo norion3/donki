@@ -1,11 +1,11 @@
 /**
  * stages.js
- * @version v1.5 (Arcade 25m Single Top Ladder & Full 4-Stage Ladder/Object De-Overlap - Phase 2)
+ * @version v1.6 (Giant Boss Dual Escape Ladders & 75m Goal/Enemy/Jack Calibration - Phase 2)
  * @changes
- *   - 25m（STAGE_25M）の 6F→7F ゴールはしごをオリジナル準拠で右 1 本（x: +1.9）へ統一し、6F 中央左のはしご干渉を解消
- *   - 50m（STAGE_50M）のはしご配置を ±3.60 / ±2.25 / ±3.20 / ±4.20 へ再配置して上下被りを解消し、開始位置を x: -4.45、1F 木箱を x: +1.60、3F 木箱を x: ±1.50 へ非干渉調整
- *   - 75m（STAGE_75M）の中島はしごを ±0.36、右島はしごを 3.35 / 4.45 / 3.35 / 4.45 の完全ジグザグ配置へ変更し、中島木箱を 5F（x: -1.40）、右島木箱を右島 1（x: +4.45）、コインを中島 1（+0.36）・右島 2（+3.90）・右島 4（+3.90）へ調整
- *   - 100m（STAGE_100M）の外周はしごを ±4.35 / ±3.15 / ±3.75 / ±3.15 へジグザグ再配置し、2F 木箱を x: +3.75、2F 空中電池を x: -3.80、2F コインを -3.75 / +1.60（木箱重複回避）、4F コインを ±3.45 へ調整
+ *   - 25m / 50m / 75m にクリア拉致演出専用の巨体用 2 本脱出ハシゴ定義（escapeLadders・物理 ladders と完全分離・奥 z = -0.48）を追加し、finalizeStageDef() で yBottom / yTop 等を事前凍結するよう拡張（100m は空配列）
+ *   - 75m（STAGE_75M）のゴール床（id: 10）右端 xMax を 4.4 → 4.55 へ拡張し、ヒロイン座標を x: 2.85 / clearPlayerX: 1.85 / clearFriendX: 2.95 へ調整（ボス右足はみ出し解消・全3面統一構図化）
+ *   - 75m（STAGE_75M）の右島3（floorIdx: 7）の敵タイプを spiky → walker（踏みつけ可能）へ緩和
+ *   - 75m（STAGE_75M）のバウンドジャッキ発射位置 jackSpawner.startX を -2.9 → -3.05 へ調整（全周回でゴールはしご真下直撃を解消）
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -63,7 +63,7 @@ export function getFloorSlopeDir(floor) {
  * ========================================================================== */
 
 /**
- * ステージ定義内のはしご・杭・敵・木箱・コイン・空中電池・オイル炉に基準 Y 座標を事前付与して凍結する
+ * ステージ定義内のはしご・脱出ハシゴ・杭・敵・木箱・コイン・空中電池・オイル炉に基準 Y 座標を事前付与して凍結する
  * @param {object} raw
  * @returns {object}
  */
@@ -80,6 +80,24 @@ function finalizeStageDef(raw) {
       retractable: Boolean(l.retractable),
       yBottom,
       yTop
+    });
+  });
+
+  // 巨体ボス拉致演出専用の装飾 2 本脱出ハシゴ（物理 ladders とは完全分離）
+  const escapeLadders = (raw.escapeLadders || []).map((el) => {
+    const fl = floors[el.floorIdx] || floors[floors.length - 1];
+    const centerX = safeFinite(el.centerX, 0);
+    const yBottom = getFloorY(fl, centerX);
+    const height = Math.max(2.0, safeFinite(el.height, 7.5));
+    return Object.freeze({
+      ...el,
+      centerX,
+      yBottom,
+      yTop: yBottom + height,
+      height,
+      z: safeFinite(el.z, -0.48),
+      spacing: safeFinite(el.spacing, 0.36),
+      width: safeFinite(el.width, 0.48)
     });
   });
 
@@ -139,6 +157,7 @@ function finalizeStageDef(raw) {
     ...raw,
     floors: Object.freeze(floors),
     ladders: Object.freeze(ladders),
+    escapeLadders: Object.freeze(escapeLadders),
     rivets: Object.freeze(rivets),
     furnaces: Object.freeze(furnaces),
     batteries: Object.freeze(batteries),
@@ -198,6 +217,9 @@ const STAGE_25M = finalizeStageDef({
     { x:  4.0, fromFloor: 4, toFloor: 5 }, // 5F→6F メイン右はしご
     { x: -0.4, fromFloor: 4, toFloor: 5 }, // 5F→6F 中央サブはしご
     { x:  1.9, fromFloor: 5, toFloor: 6 }  // 6F→7F ゴール右はしご（オリジナル準拠1本化）
+  ],
+  escapeLadders: [
+    { floorIdx: 6, centerX: 1.77, height: 7.5, z: -0.48, spacing: 0.36, width: 0.48 }
   ],
   furnaces: [
     { floorIdx: 0, x: -4.65, label: 'oil_furnace' }
@@ -302,6 +324,9 @@ const STAGE_50M = finalizeStageDef({
     { x: -1.0,  fromFloor: 4, toFloor: 5 },
     { x:  1.6,  fromFloor: 4, toFloor: 5 }
   ],
+  escapeLadders: [
+    { floorIdx: 5, centerX: 1.37, height: 7.5, z: -0.48, spacing: 0.36, width: 0.48 }
+  ],
   furnaces: [
     { floorIdx: 2, x: 0.0, label: 'oil_furnace_center' }
   ],
@@ -387,8 +412,8 @@ const STAGE_75M = finalizeStageDef({
     { id: 8,  label: 'right_island_4',  xMin: 2.85, xMax: STAGE_WIDTH_HALF, yLeft: 9.50, yRight: 9.50, color: 0x059669, hasSteps: false },
     // id 9: 5F バウンドジャッキ回廊（左ボス→右へ跳ね飛ぶ）
     { id: 9,  label: 'floor_5f_jacks',  xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 12.15, yRight: 12.35, color: 0x14b8a6, hasSteps: true },
-    // id 10: 6F ゴールバルコニー
-    { id: 10, label: 'floor_6f_goal',   xMin: 0.4, xMax: 4.4, yLeft: STAGE_TOP_Y, yRight: STAGE_TOP_Y, color: 0xfbbf24, hasSteps: false }
+    // id 10: 6F ゴールバルコニー（巨体用2本脱出ハシゴ＆ボス着地余白確保）
+    { id: 10, label: 'floor_6f_goal',   xMin: 0.4, xMax: 4.55, yLeft: STAGE_TOP_Y, yRight: STAGE_TOP_Y, color: 0xfbbf24, hasSteps: false }
   ],
   ladders: [
     // 左島連絡はしご
@@ -404,6 +429,9 @@ const STAGE_75M = finalizeStageDef({
     // 5F→6F ゴールはしご（5Fを左へ進んでジャッキを潜り抜けて登る）
     { x:  0.9,  fromFloor: 9, toFloor: 10 }
   ],
+  escapeLadders: [
+    { floorIdx: 10, centerX: 3.87, height: 7.5, z: -0.48, spacing: 0.36, width: 0.48 }
+  ],
   furnaces: [],
   elevators: [
     // 左上昇リフト系統
@@ -415,7 +443,7 @@ const STAGE_75M = finalizeStageDef({
   conveyorCans: [],
   jackSpawner: Object.freeze({
     floorIdx: 9,
-    startX: -2.9,
+    startX: -3.05,
     speed: 2.50,
     bounceVy: 6.6,
     dropEdgeX: 4.85
@@ -439,10 +467,10 @@ const STAGE_75M = finalizeStageDef({
     hurtMinX: -2.85
   },
   barrelStack: [],
-  heroine: { floorIdx: 10, x: 3.2, goalRadius: 1.05, clearPlayerX: 2.15, clearFriendX: 3.25 },
+  heroine: { floorIdx: 10, x: 2.85, goalRadius: 1.05, clearPlayerX: 1.85, clearFriendX: 2.95 },
   enemies: [
     { floorIdx: 1, x: -3.6, type: 'walker', speed: 1.20, dir: -1 },
-    { floorIdx: 7, x:  4.0, type: 'spiky',  speed: 1.15, dir: -1 }
+    { floorIdx: 7, x:  4.0, type: 'walker', speed: 1.15, dir: -1 }
   ],
   crates: [
     { floorIdx: 9, x: -1.40, hasBattery: false },
@@ -521,6 +549,7 @@ const STAGE_100M = finalizeStageDef({
     { x: -3.15, fromFloor: 3, toFloor: 4 },
     { x:  3.15, fromFloor: 3, toFloor: 4 }
   ],
+  escapeLadders: [],
   furnaces: [],
   elevators: [],
   // 2F〜5F 左右計8本の光るボルト杭（抜いた跡は幅 0.85 の穴）
