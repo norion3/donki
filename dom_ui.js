@@ -1,11 +1,12 @@
 /**
  * dom_ui.js
- * @version v1.6 (Quip/Goal/ClearHeart Float Expansion, 3D Re-Projection Tracking, Jog 0.48/0.72 Sync & Renderer Layout Cache - Pattern B Phase 5)
+ * @version v1.7 (ST 1-1 HUD Format, Arcade Per-Char Quips, In-Place Broken Heart, Boss Follow & Dynamic Width Clamp - Phase 6)
  * @changes
- *   - flushFloatTextQueue() にプレイ中セリフ（quippink / quiprose → tone-pink/rose is-quip・2250ms）、ゴール台詞（goalpink → tone-pink is-goal-quip・1500ms）、クリア時自前SVGハート（clearheart → float-heart・SVG_HEART描画・1700ms）の専用展開を追加（通常スコア920msは維持）
- *   - 滞在型フローティング要素（is-quip / is-goal-quip / float-heart）のワールド座標を保持し、flushFloatTextQueue() 呼出ごとに毎描画フレームで3D再投影追従する updateTrackedFloatPositions() を追加（カメラズーム中の画面ズレ0px化）
- *   - setJogDotsState() の上下ドット発光閾値をはしご吸着35.8°化に合わせて 0.48 / 0.72 へ同期
- *   - updateLayout() にレンダラー専用キャッシュ（rendererLayoutCache）を導入し、renderer/camera 参照・幅・高さ・DPR の変化時のみ setSize() / updateProjectionMatrix() を実行するようガード
+ *   - 上段 HUD のステージ表記を「ST 1-1」形式（ST 周回-面）へ刷新し、デバッグパネル内は「1-1 (25m)」〜「1-4 (100m)」併記へ更新
+ *   - updateHUD() のリスタートボタン表示条件へ gameState.phase !== 'intro' を追加し、初回オープニング演出中の非表示を保証
+ *   - プレイ中台詞・ゴール台詞・パニック台詞を 1 文字 <span>（.quip-char）＋ 空白専用 .quip-space によるオリジナル HELP! 風可変サイズ装飾へ拡張し、外側アンカー（.align-left / .align-right）および follow: 'boss' 巡回追従を追加
+ *   - 25m / 50m / 75m クリア用の待機ハート（clearhearthold）から左右 2 片自前 SVG 割れハート（brokenheart）へのその場差し替え制御を追加
+ *   - 全フローティング要素に対して appendChild 直後の 1 回幅計測キャッシュによるアンカー別動的画面端クランプと前回座標キャッシュ比較を追加（見切れ 0% ＆ 無駄な DOM 書き込みゼロ化）
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -25,6 +26,7 @@ import {
 
 import {
   gameState,
+  bossCtrl,
   viewportState,
   pendingFloatTextQueue,
   clearFloatTextQueue
@@ -76,10 +78,21 @@ const SVG_JUMP =
     '<line x1="11" y1="26.5" x2="21" y2="26.5" stroke-width="2.2" stroke-opacity="0.7"/>' +
   '</svg>';
 
-/** HUD ライフハート：カスタムSVG */
+/** HUD ライフハート ＆ クリアハート：カスタムSVG */
 const SVG_HEART =
   '<svg class="hud-heart-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
     '<path d="M10 17.2l-1.2-1.1C4.4 12.2 1.8 9.8 1.8 6.7 1.8 4.3 3.7 2.5 6 2.5c1.4 0 2.8.7 4 2 1.2-1.3 2.6-2 4-2 2.3 0 4.2 1.8 4.2 4.2 0 3.1-2.6 5.5-7 9.4L10 17.2z" fill="#fb7185" stroke="#fecdd3" stroke-width="1"/>' +
+  '</svg>';
+
+/** クリア時ボス急襲ハート割れ：左片・右片カスタムSVG（SVG_HEART と完全一致外形＋ギザギザ断面） */
+const SVG_HEART_HALF_LEFT =
+  '<svg class="heart-half-l" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
+    '<path d="M10 4.5C8.8 3.2 7.4 2.5 6 2.5 3.7 2.5 1.8 4.3 1.8 6.7c0 3.1 2.6 5.5 7 9.4L10 17.2 9.2 13.8 11 10.7 9 7.7z" fill="#fb7185" stroke="#fecdd3" stroke-width="1" stroke-linejoin="round"/>' +
+  '</svg>';
+
+const SVG_HEART_HALF_RIGHT =
+  '<svg class="heart-half-r" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
+    '<path d="M10 4.5C11.2 3.2 12.6 2.5 14 2.5c2.3 0 4.2 1.8 4.2 4.2 0 3.1-2.6 5.5-7 9.4L10 17.2 9.2 13.8 11 10.7 9 7.7z" fill="#fb7185" stroke="#fecdd3" stroke-width="1" stroke-linejoin="round"/>' +
   '</svg>';
 
 /** HUD ボーナスタイマー：カスタムSVG時計 */
@@ -197,9 +210,14 @@ const rendererLayoutCache = {
 /** 毎描画フレームで3Dワールド座標を再投影追従する滞在型フローティング要素リスト */
 const activeTrackedFloats = [];
 
+/** 25m / 50m / 75m クリア時の待機中ハート参照（brokenheart 到着時にその場差し替え） */
+let activeHoldHeartEntry = null;
+
 /** ゼロアロケーション投影用ワークバッファ */
 const _floatProjOut = { x: 0, y: 0, visible: false };
 const MAX_ACTIVE_FLOAT_NODES = 20;
+const FLOAT_SCREEN_PAD_X = 10;
+const FLOAT_MAX_SCALE_GUARD = 1.16;
 
 /* ============================================================================
  * 3. 自律 DOM マウント（mountDOM：main.js 冒頭で injectStyles() 直後に同期実行）
@@ -246,19 +264,19 @@ export function mountDOM() {
             '<div class="debug-section-label">STAGE</div>' +
             '<div class="debug-stage-grid">' +
               '<div class="debug-opt-btn is-selected" data-debug-stage="0" role="button" tabindex="0" aria-pressed="true">' +
-                '<span class="debug-opt-code">25m</span>' +
+                '<span class="debug-opt-code">1-1 (25m)</span>' +
                 '<span class="debug-opt-sub">Iron Girders</span>' +
               '</div>' +
               '<div class="debug-opt-btn" data-debug-stage="1" role="button" tabindex="0" aria-pressed="false">' +
-                '<span class="debug-opt-code">50m</span>' +
+                '<span class="debug-opt-code">1-2 (50m)</span>' +
                 '<span class="debug-opt-sub">Conveyor</span>' +
               '</div>' +
               '<div class="debug-opt-btn" data-debug-stage="2" role="button" tabindex="0" aria-pressed="false">' +
-                '<span class="debug-opt-code">75m</span>' +
+                '<span class="debug-opt-code">1-3 (75m)</span>' +
                 '<span class="debug-opt-sub">Elevator</span>' +
               '</div>' +
               '<div class="debug-opt-btn" data-debug-stage="3" role="button" tabindex="0" aria-pressed="false">' +
-                '<span class="debug-opt-code">100m</span>' +
+                '<span class="debug-opt-code">1-4 (100m)</span>' +
                 '<span class="debug-opt-sub">Rivet</span>' +
               '</div>' +
             '</div>' +
@@ -287,7 +305,7 @@ export function mountDOM() {
     '<header id="game-header">' +
       '<div class="hud-bar">' +
         '<div class="hud-left">' +
-          '<span id="hud-stage">L1·25m</span>' +
+          '<span id="hud-stage">ST 1-1</span>' +
           '<div id="hud-hearts" aria-label="ライフ">' + heartsMarkup + '</div>' +
         '</div>' +
         '<div id="hud-score-wrap">' +
@@ -306,7 +324,7 @@ export function mountDOM() {
 
     // ステージ開始・切替バナー
     '<div id="stage-banner" aria-live="polite">' +
-      '<span id="stage-banner-code">LOOP 1 · 25m</span>' +
+      '<span id="stage-banner-code">STAGE 1-1</span>' +
       '<span id="stage-banner-sub">6層の鉄骨と転がるタルを突破せよ！</span>' +
     '</div>' +
 
@@ -595,7 +613,7 @@ export function syncSoundButtonUI(enabled) {
 }
 
 /**
- * 下段中央のリスタートボタン表示／非表示を切替（待機・ロード中は非表示）
+ * 下段中央のリスタートボタン表示／非表示を切替（待機・ロード・初回OP中は非表示）
  * @param {boolean} visible
  */
 export function updateResetButtonVisibility(visible) {
@@ -662,9 +680,10 @@ export function updateHUD(force = false) {
   if (!force && !gameState.hudDirty) return;
   gameState.hudDirty = false;
 
-  // 1) ステージ＆周回表記（例: L1·25m）
-  const meta = STAGE_META[gameState.stageIndex] || STAGE_META[0];
-  const stageText = `L${Math.max(1, gameState.loop)}·${meta.code}`;
+  // 1) ステージ＆周回表記（例: ST 1-1 〜 ST 1-4 → ST 2-1）
+  const safeLoop = Math.max(1, Math.floor(safeFinite(gameState.loop, 1)));
+  const safeStageNum = clamp(Math.floor(safeFinite(gameState.stageIndex, 0)), 0, Math.max(0, STAGE_META.length - 1)) + 1;
+  const stageText = `ST ${safeLoop}-${safeStageNum}`;
   if (force || hudCache.stageText !== stageText) {
     hudCache.stageText = stageText;
     if (uiRefs.hudStage) uiRefs.hudStage.textContent = stageText;
@@ -720,8 +739,12 @@ export function updateHUD(force = false) {
     if (uiRefs.powerBar) uiRefs.powerBar.style.width = `${powerPct}%`;
   }
 
-  // 6) リスタートボタン表示制御（ロード中・待機中は非表示、プレイ以降は表示）
-  const showReset = !gameState.isWaitingStart && gameState.phase !== 'loading' && gameState.phase !== 'title';
+  // 6) リスタートボタン表示制御（ロード中・待機中・初回OP中は非表示、プレイ以降は表示）
+  const showReset =
+    !gameState.isWaitingStart &&
+    gameState.phase !== 'loading' &&
+    gameState.phase !== 'title' &&
+    gameState.phase !== 'intro';
   updateResetButtonVisibility(showReset);
 }
 
@@ -840,7 +863,7 @@ export function showStageBanner(stageIndex, loopNum, customSub = '') {
 
   const meta = STAGE_META[stageIndex] || STAGE_META[0];
   if (uiRefs.stageBannerCode) {
-    uiRefs.stageBannerCode.textContent = `LOOP ${Math.max(1, loopNum)} · ${meta.name}`;
+    uiRefs.stageBannerCode.textContent = `ST ${Math.max(1, loopNum)}-${(stageIndex || 0) + 1} · ${meta.name}`;
   }
   if (uiRefs.stageBannerSub) {
     uiRefs.stageBannerSub.textContent = customSub || meta.shortDesc;
@@ -945,36 +968,164 @@ export function closeDebugPanel() {
 }
 
 /* ============================================================================
- * 7. フローティングスコア予約キュー消費描画（XSS安全・二重回収・上限保護・3D追従）
+ * 7. フローティング予約キュー消費描画（1文字可変装飾・ハート差し替え・動的幅クランプ）
  * ========================================================================== */
 
 /**
- * 滞在型フローティング要素（is-quip / is-goal-quip / float-heart）の画面座標を毎描画フレーム再投影追従
+ * 1文字可変アーケード装飾（.quip-char / .quip-space）を XSS 安全な DOM ノードで構築
+ * @param {HTMLElement} el
+ * @param {string} text
+ * @param {'help'|'boss'|'goal'|'panic'} styleKind
+ */
+function populateDecoratedQuipChars(el, text, styleKind) {
+  const chars = Array.from(String(text ?? ''));
+  let visibleCount = 0;
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== ' ') visibleCount += 1;
+  }
+  const denom = Math.max(1, visibleCount - 1);
+  let visIdx = 0;
+
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === ' ') {
+      const sp = document.createElement('span');
+      sp.className = 'quip-space';
+      el.appendChild(sp);
+      continue;
+    }
+
+    const span = document.createElement('span');
+    span.className = 'quip-char';
+    span.textContent = ch;
+
+    const u = visIdx / denom;
+    const isBang = ch === '!';
+    let cf = 1.0;
+    let cy = 0;
+    let cr = 0;
+
+    if (styleKind === 'help') {
+      // オリジナル HELP! 風クレッシェンド（先頭小さめ → 末尾に向かって大きく＋交互微傾き）
+      cf = isBang ? 1.28 : (0.82 + u * 0.36);
+      cy = (visIdx % 2 === 0 ? 1 : -2);
+      cr = (visIdx % 2 === 0 ? -5 : 5);
+    } else if (styleKind === 'boss') {
+      // ボス擬音強調（1文字目＆末尾強調＋力強い傾き）
+      cf = isBang ? 1.24 : (visIdx === 0 ? 1.20 : (visIdx % 2 === 1 ? 0.94 : 1.08));
+      cy = (visIdx % 2 === 0 ? -1.5 : 1.5);
+      cr = (visIdx % 2 === 0 ? -6 : 6);
+    } else if (styleKind === 'goal') {
+      // ゴール祝福ウェーブ（リズミカルな大小＋位相ズレ波打ち）
+      cf = isBang ? 1.22 : (visIdx % 2 === 0 ? 1.12 : 0.96);
+      cy = (visIdx % 2 === 0 ? -1 : 1);
+      cr = (visIdx % 2 === 0 ? -4 : 4);
+      span.style.setProperty('--cd', `${(visIdx * 0.055).toFixed(3)}s`);
+    } else if (styleKind === 'panic') {
+      // 拉致時パニック（OH NO!：強調された交互サイズ＋傾き）
+      cf = isBang ? 1.28 : (visIdx % 2 === 0 ? 1.18 : 0.94);
+      cy = (visIdx % 2 === 0 ? -2 : 2);
+      cr = (visIdx % 2 === 0 ? -8 : 8);
+    }
+
+    span.style.setProperty('--cf', `${Math.round(cf * 100) / 100}em`);
+    span.style.setProperty('--cy', `${cy}px`);
+    span.style.setProperty('--cr', `${cr}deg`);
+    el.appendChild(span);
+    visIdx += 1;
+  }
+}
+
+/**
+ * キャッシュ済み実測幅とアンカー種別に基づき、画面内へ確実に収まる CSS px 座標を計算・差分適用
+ * @param {object} target
+ * @param {number} rawX
+ * @param {number} rawY
+ * @param {boolean} visible
+ */
+function applyClampedFloatPosition(target, rawX, rawY, visible) {
+  const el = target.el;
+  if (!el) return;
+
+  if (!visible) {
+    if (target.lastVisible !== false) {
+      target.lastVisible = false;
+      el.style.visibility = 'hidden';
+    }
+    return;
+  }
+
+  if (target.lastVisible !== true) {
+    target.lastVisible = true;
+    el.style.visibility = '';
+  }
+
+  const vw = Math.max(1, safeFinite(viewportState.w, 390));
+  const vh = Math.max(1, safeFinite(viewportState.h, 844));
+  const scaledW = Math.max(24, safeFinite(target.measuredW, 34)) * FLOAT_MAX_SCALE_GUARD;
+  const padX = FLOAT_SCREEN_PAD_X;
+
+  let clampedX = rawX;
+  if (target.align === 'left') {
+    const maxX = Math.max(padX, vw - padX - scaledW);
+    clampedX = clamp(rawX, padX, maxX);
+  } else if (target.align === 'right') {
+    const minX = Math.min(vw - padX, padX + scaledW);
+    clampedX = clamp(rawX, minX, vw - padX);
+  } else {
+    const halfW = scaledW * 0.5;
+    const minX = padX + halfW;
+    const maxX = vw - padX - halfW;
+    clampedX = minX <= maxX ? clamp(rawX, minX, maxX) : vw * 0.5;
+  }
+
+  const topOcc = safeFinite(viewportState.topOccPx, 82);
+  const botOcc = safeFinite(viewportState.botOccPx, 136);
+  const minY = Math.max(40, topOcc + 18);
+  const maxY = Math.max(minY, vh - botOcc - 18);
+  const clampedY = clamp(rawY, minY, maxY);
+
+  const rx = Math.round(clampedX);
+  const ry = Math.round(clampedY);
+
+  if (target.lastLeftPx !== rx) {
+    target.lastLeftPx = rx;
+    el.style.left = `${rx}px`;
+  }
+  if (target.lastTopPx !== ry) {
+    target.lastTopPx = ry;
+    el.style.top = `${ry}px`;
+  }
+}
+
+/**
+ * 滞在型フローティング要素（台詞・ハート・follow:'boss'）の画面座標を毎描画フレーム再投影追従
  * @param {HTMLElement} layer
  */
 function updateTrackedFloatPositions(layer) {
   for (let i = activeTrackedFloats.length - 1; i >= 0; i--) {
     const entry = activeTrackedFloats[i];
     if (!entry || !entry.el || entry.el.parentNode !== layer) {
+      if (entry === activeHoldHeartEntry) activeHoldHeartEntry = null;
       activeTrackedFloats.splice(i, 1);
       continue;
     }
-    const proj = projectWorldToScreen(entry.wx, entry.wy, entry.wz, _floatProjOut);
-    if (proj.visible) {
-      entry.el.style.left = `${Math.round(proj.x)}px`;
-      entry.el.style.top = `${Math.round(proj.y)}px`;
-      if (entry.el.style.visibility === 'hidden') {
-        entry.el.style.visibility = '';
-      }
-    } else {
-      entry.el.style.visibility = 'hidden';
+
+    let wx = entry.wx;
+    let wy = entry.wy;
+    if (entry.follow === 'boss') {
+      wx = safeFinite(bossCtrl.x, 0) + entry.offsetX;
+      wy = safeFinite(bossCtrl.y, 11.9) + entry.offsetY;
     }
+
+    const proj = projectWorldToScreen(wx, wy, entry.wz, _floatProjOut);
+    applyClampedFloatPosition(entry, proj.x, proj.y, proj.visible);
   }
 }
 
 /**
- * Tier 3 が pendingFloatTextQueue へ予約したフローティングテキストを一括生成・描画し、
- * 滞在型ノード（台詞・クリアハート）の3D座標追従を毎描画フレーム更新する
+ * Tier 3 が pendingFloatTextQueue へ予約したフローティング要素を一括生成・描画し、
+ * 滞在型ノード（台詞・クリアハート・割れハート）の3D座標追従を毎描画フレーム更新する
  */
 export function flushFloatTextQueue() {
   const layer = uiRefs.floatLayer;
@@ -983,10 +1134,11 @@ export function flushFloatTextQueue() {
   if (!layer) {
     if (count > 0) clearFloatTextQueue();
     activeTrackedFloats.length = 0;
+    activeHoldHeartEntry = null;
     return;
   }
 
-  // 既存の滞在型ノードをカメラズーム・移動へ毎描画フレーム追従させる
+  // 既存の滞在型ノードをカメラズーム・移動・巡回ボスへ毎描画フレーム追従させる
   if (activeTrackedFloats.length > 0) {
     updateTrackedFloatPositions(layer);
   }
@@ -995,40 +1147,86 @@ export function flushFloatTextQueue() {
 
   for (let i = 0; i < count; i++) {
     const item = pendingFloatTextQueue.items[i];
-    if (!item || (!item.text && item.tone !== 'clearheart')) continue;
+    if (!item) continue;
+
+    const rawTone = String(item.tone || 'amber').toLowerCase().replace(/[^a-z]/g, '') || 'amber';
+    const isHeartKind =
+      rawTone === 'clearheart' ||
+      rawTone === 'clearhearthold' ||
+      rawTone === 'brokenheart';
+    if (!item.text && !isHeartKind) continue;
 
     // 同時表示数上限を超えた古い要素を間引いてDOM肥大化を防止
     while (layer.childElementCount >= MAX_ACTIVE_FLOAT_NODES && layer.firstElementChild) {
-      layer.removeChild(layer.firstElementChild);
+      const oldest = layer.firstElementChild;
+      if (activeHoldHeartEntry && activeHoldHeartEntry.el === oldest) {
+        activeHoldHeartEntry = null;
+      }
+      layer.removeChild(oldest);
     }
 
-    const proj = projectWorldToScreen(item.wx, item.wy, 0.4, _floatProjOut);
+    // 25m / 50m / 75m 待機ハートのその場差し替え（二重表示ゼロ＆座標0px一致）
+    let spawnWx = item.wx;
+    let spawnWy = item.wy;
+    if (rawTone === 'brokenheart' && activeHoldHeartEntry) {
+      spawnWx = activeHoldHeartEntry.wx;
+      spawnWy = activeHoldHeartEntry.wy;
+      activeHoldHeartEntry.cleanup();
+      activeHoldHeartEntry = null;
+    } else if (rawTone === 'clearhearthold' && activeHoldHeartEntry) {
+      activeHoldHeartEntry.cleanup();
+      activeHoldHeartEntry = null;
+    }
+
+    const proj = projectWorldToScreen(spawnWx, spawnWy, 0.4, _floatProjOut);
     if (!proj.visible) continue;
 
     const el = document.createElement('div');
-    const rawTone = String(item.tone || 'amber').toLowerCase().replace(/[^a-z]/g, '') || 'amber';
     let cleanupMs = 920;
     let shouldTrack = false;
+    let align = 'center';
+    let follow = 'fixed';
+    let holdUntilReplaced = false;
 
-    if (rawTone === 'quippink') {
-      el.className = 'float-text tone-pink is-quip';
-      el.textContent = item.text;
+    if (rawTone === 'quippink' || rawTone === 'quippinkl' || rawTone === 'quippinkr') {
+      align = rawTone === 'quippinkl' ? 'left' : (rawTone === 'quippinkr' ? 'right' : 'center');
+      el.className = `float-text tone-pink is-quip quip-help${align !== 'center' ? ` align-${align}` : ''}`;
+      populateDecoratedQuipChars(el, item.text, 'help');
       cleanupMs = 2250;
       shouldTrack = true;
-    } else if (rawTone === 'quiprose') {
-      el.className = 'float-text tone-rose is-quip';
-      el.textContent = item.text;
+    } else if (rawTone === 'quiprose' || rawTone === 'quiprosel' || rawTone === 'quiproser') {
+      align = rawTone === 'quiprosel' ? 'left' : (rawTone === 'quiproser' ? 'right' : 'center');
+      el.className = `float-text tone-rose is-quip quip-boss${align !== 'center' ? ` align-${align}` : ''}`;
+      populateDecoratedQuipChars(el, item.text, 'boss');
       cleanupMs = 2250;
       shouldTrack = true;
+      follow = 'boss';
     } else if (rawTone === 'goalpink') {
-      el.className = 'float-text tone-pink is-goal-quip';
-      el.textContent = item.text;
-      cleanupMs = 1500;
+      el.className = 'float-text tone-pink is-goal-quip quip-goal';
+      populateDecoratedQuipChars(el, item.text, 'goal');
+      cleanupMs = 1200;
+      shouldTrack = true;
+    } else if (rawTone === 'panicquip' || rawTone === 'panicquipl' || rawTone === 'panicquipr') {
+      align = rawTone === 'panicquipl' ? 'left' : (rawTone === 'panicquipr' ? 'right' : 'center');
+      el.className = `float-text is-panic-quip${align !== 'center' ? ` align-${align}` : ''}`;
+      populateDecoratedQuipChars(el, item.text, 'panic');
+      cleanupMs = 1250;
       shouldTrack = true;
     } else if (rawTone === 'clearheart') {
       el.className = 'float-heart';
       el.innerHTML = SVG_HEART;
       cleanupMs = 1700;
+      shouldTrack = true;
+    } else if (rawTone === 'clearhearthold') {
+      el.className = 'float-heart is-hold';
+      el.innerHTML = SVG_HEART;
+      cleanupMs = 3200;
+      shouldTrack = true;
+      holdUntilReplaced = true;
+    } else if (rawTone === 'brokenheart') {
+      el.className = 'float-broken-heart';
+      el.innerHTML = SVG_HEART_HALF_LEFT + SVG_HEART_HALF_RIGHT;
+      cleanupMs = 1200;
       shouldTrack = true;
     } else {
       const safeTone = escapeHTML(rawTone) || 'amber';
@@ -1036,29 +1234,64 @@ export function flushFloatTextQueue() {
       el.textContent = item.text;
     }
 
-    el.style.left = `${Math.round(proj.x)}px`;
-    el.style.top = `${Math.round(proj.y)}px`;
+    // 必ず appendChild 直後に 1 回だけ実測幅をキャッシュしてからアンカー別クランプ座標を適用
+    layer.appendChild(el);
+    const measuredW = Math.max(24, el.offsetWidth || (isHeartKind ? 34 : 48));
 
     let trackedEntry = null;
-    if (shouldTrack) {
-      trackedEntry = { el, wx: item.wx, wy: item.wy, wz: 0.4 };
-      activeTrackedFloats.push(trackedEntry);
-    }
-
     let removed = false;
+    let fallbackTimerId = null;
+
     const cleanup = () => {
       if (removed) return;
       removed = true;
+      if (fallbackTimerId !== null) {
+        window.clearTimeout(fallbackTimerId);
+        fallbackTimerId = null;
+      }
       if (trackedEntry) {
+        if (activeHoldHeartEntry === trackedEntry) {
+          activeHoldHeartEntry = null;
+        }
         const idx = activeTrackedFloats.indexOf(trackedEntry);
         if (idx !== -1) activeTrackedFloats.splice(idx, 1);
       }
       if (el.parentNode) el.parentNode.removeChild(el);
     };
 
-    el.addEventListener('animationend', cleanup, { once: true });
-    window.setTimeout(cleanup, cleanupMs);
-    layer.appendChild(el);
+    const posState = {
+      el,
+      wx: spawnWx,
+      wy: spawnWy,
+      wz: 0.4,
+      align,
+      follow,
+      offsetX: follow === 'boss' ? spawnWx - safeFinite(bossCtrl.x, 0) : 0,
+      offsetY: follow === 'boss' ? spawnWy - safeFinite(bossCtrl.y, 11.9) : 0,
+      measuredW,
+      lastLeftPx: NaN,
+      lastTopPx: NaN,
+      lastVisible: null,
+      cleanup
+    };
+
+    applyClampedFloatPosition(posState, proj.x, proj.y, true);
+
+    if (shouldTrack) {
+      trackedEntry = posState;
+      activeTrackedFloats.push(trackedEntry);
+      if (holdUntilReplaced) {
+        activeHoldHeartEntry = trackedEntry;
+      }
+    }
+
+    if (!holdUntilReplaced) {
+      el.addEventListener('animationend', (e) => {
+        if (e.target !== el) return;
+        cleanup();
+      });
+    }
+    fallbackTimerId = window.setTimeout(cleanup, cleanupMs);
   }
 
   clearFloatTextQueue();
@@ -1070,6 +1303,7 @@ export function flushFloatTextQueue() {
 export function clearFloatTexts() {
   clearFloatTextQueue();
   activeTrackedFloats.length = 0;
+  activeHoldHeartEntry = null;
   if (uiRefs.floatLayer) {
     uiRefs.floatLayer.innerHTML = '';
   }

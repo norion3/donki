@@ -1,10 +1,9 @@
 /**
  * camera.js
- * @version v1.1 (Device-Agnostic 3D Perspective Iterative Solver & 100m 2-Stage Collapse Camera - Phase 3)
+ * @version v1.2 (2-Stage Clear Abduction Pan Camera & Opening Intro Full-Tower Framing - Phase 4)
  * @changes
- *   - 画面実測サイズ（viewportState.w, h）および実測UI占有帯（viewportState.topOccPx, botOccPx）と現在ステージの heroine.y から、3DパーツのZ奥行き張り出しを含めて実3D透視投影を5回反復収束する完全機種非依存ソルバーへ getCameraFraming() を刷新
- *   - 通常プレイおよびスナップ時のプレイヤー縦追従（follow）を、残余上下マージンの安全範囲内（maxFollowWorld）へ自動クランプし、全画面サイズ・全ステージでヒロイン頭部のHUD被りと1F下面の見切れを防止
- *   - 100m rivet_collapse フェーズのカメラ演出を2段階化（0.00〜1.65秒：1Fボス大墜落を見せる全体引き → 1.65秒以降：6Fヒロイン合流地点へ滑らかにクローズアップズーム）
+ *   - constants.js から AFTERGLOW_CLEAR_MS をインポートし、stage_clear フェーズを2段階カメラ化（0.00〜1.04秒：喜びクローズアップズーム → 1.04秒以降：1.38倍引きパン＋注視点右寄せ +0.36 ＆ 上寄せ +0.50 により細長端末でもボス急襲〜拉致を余白付きでフレーム内収録）
+ *   - 初回オープニング演出（gameState.phase === 'intro'）中のタワー全景フレーミング維持を snapCameraToStage() および updateCamera() へ明示追加
  *
  * Tier 2 機構モジュール：縦横自動フィットカメラワーク・演出ズーム制御・3D→2D投影ユーティリティ
  */
@@ -13,6 +12,7 @@ import {
   CAMERA_TOWER_CENTER_Y,
   CAMERA_FOV,
   STAGE_TOP_Y,
+  AFTERGLOW_CLEAR_MS,
   AFTERGLOW_RIVET_COLLAPSE_MS,
   clamp,
   safeFinite
@@ -47,6 +47,12 @@ const STAGE_SIDE_FRONT_Z = 1.11;
 const PLAYABLE_PAD_TOP_PX = 10;
 const PLAYABLE_PAD_BOT_PX = 8;
 const PLAYABLE_PAD_SIDE_PX = 4;
+
+/** 通常クリア時の喜びズーム→ボス急襲・拉致引きパン切替定数（秒・倍率・オフセット） */
+const CLEAR_PAN_START_SEC = 1.04;
+const CLEAR_PAN_Z_MUL = 1.38;
+const CLEAR_PAN_OFFSET_X = 0.36;
+const CLEAR_PAN_OFFSET_Y = 0.50;
 
 /** 100m 崩落時の全体引き→6Fズーム切替時刻（秒） */
 const COLLAPSE_ZOOM_START_SEC = 1.65;
@@ -245,12 +251,13 @@ export function snapCameraToStage() {
   if (!camera) return;
 
   const { baseZ, idealCenterY, stageMidY, maxFollowWorld } = getCameraFraming();
+  const isIntro = gameState.phase === 'intro';
   const px = safeFinite(player.x, 0);
   const py = safeFinite(player.y, 0);
 
-  const followY = clamp((py - stageMidY) * 0.025, -maxFollowWorld, maxFollowWorld);
+  const followY = isIntro ? 0 : clamp((py - stageMidY) * 0.025, -maxFollowWorld, maxFollowWorld);
   const targetY = idealCenterY + followY;
-  const subtleX = px * 0.08;
+  const subtleX = isIntro ? 0 : px * 0.08;
 
   camState.currentY = targetY;
   camState.lookX = subtleX * 0.45;
@@ -272,7 +279,7 @@ export function snapCameraToStage() {
 }
 
 /* ============================================================================
- * 4. 毎フレーム カメラ更新（通常・クリア・100mボス大墜落2段階・ゲームオーバー）
+ * 4. 毎フレーム カメラ更新（OP全景・クリア2段階・100m崩落2段階・ゲームオーバー）
  * ========================================================================== */
 
 /**
@@ -308,24 +315,55 @@ export function updateCamera(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // A) ステージクリア演出ズーム（ヒロイン＆プレイヤーのダンスをクローズアップ）
+  // 0) 初回オープニング演出（intro）：タワー全景を中央基準で安定維持
+  // --------------------------------------------------------------------------
+  if (gameState.phase === 'intro') {
+    const kWide = expSmoothFactor(5.5, safeDt);
+
+    camState.currentY += (idealCenterY - camState.currentY) * kWide;
+    camState.lookX += (0 - camState.lookX) * kWide;
+    camState.lookY = camState.currentY;
+    camState.lookZ += (0 - camState.lookZ) * kWide;
+
+    camera.position.x += (0 - camera.position.x) * kWide + shakeX;
+    camera.position.y = camState.currentY + CAM_Y_OFFSET + shakeY;
+    camera.position.z += (baseZ - camera.position.z) * kWide;
+    camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);
+    return;
+  }
+
+  // --------------------------------------------------------------------------
+  // A) ステージクリア2段階カメラ（0〜1.04s 喜びズーム → 1.04s以降 1.38x 引きパン）
   // --------------------------------------------------------------------------
   if (gameState.phase === 'stage_clear') {
     const def = stageRuntime.stageDef;
     const hr = def && def.heroine ? def.heroine : { x: 0.7, y: 14.85, clearPlayerX: -0.25, clearFriendX: 0.85 };
     const midX = ((safeFinite(hr.clearPlayerX, hr.x - 0.5) + safeFinite(hr.clearFriendX, hr.x + 0.5)) * 0.5);
     const clearY = safeFinite(hr.y, 14.85);
-    const clearZ = clamp(3.6 / Math.max(0.45, aspect), 5.2, 8.6);
+    const baseClearZ = clamp(3.6 / Math.max(0.45, aspect), 5.2, 8.6);
 
-    const kPos = expSmoothFactor(3.8, safeDt);
-    const kLook = expSmoothFactor(4.4, safeDt);
+    const totalClearSec = AFTERGLOW_CLEAR_MS * 0.001;
+    const elapsedClearSec = clamp(
+      totalClearSec - safeFinite(gameState.afterglowTimer, 0),
+      0,
+      totalClearSec
+    );
+    const isPanPhase = elapsedClearSec >= CLEAR_PAN_START_SEC;
 
-    camera.position.x += (midX - camera.position.x) * kPos;
-    camera.position.y += ((clearY + 1.15) - camera.position.y) * kPos;
-    camera.position.z += (clearZ - camera.position.z) * kPos;
+    const targetX = isPanPhase ? midX + CLEAR_PAN_OFFSET_X : midX;
+    const targetCamY = isPanPhase ? clearY + 1.15 + CLEAR_PAN_OFFSET_Y : clearY + 1.15;
+    const targetLookY = isPanPhase ? clearY + 0.55 + CLEAR_PAN_OFFSET_Y : clearY + 0.55;
+    const targetZ = isPanPhase ? baseClearZ * CLEAR_PAN_Z_MUL : baseClearZ;
 
-    camState.lookX += (midX - camState.lookX) * kLook;
-    camState.lookY += ((clearY + 0.55) - camState.lookY) * kLook;
+    const kPos = expSmoothFactor(isPanPhase ? 4.4 : 3.8, safeDt);
+    const kLook = expSmoothFactor(isPanPhase ? 4.8 : 4.4, safeDt);
+
+    camera.position.x += (targetX - camera.position.x) * kPos + shakeX;
+    camera.position.y += (targetCamY - camera.position.y) * kPos + shakeY;
+    camera.position.z += (targetZ - camera.position.z) * kPos;
+
+    camState.lookX += (targetX - camState.lookX) * kLook;
+    camState.lookY += (targetLookY - camState.lookY) * kLook;
     camState.lookZ += (0 - camState.lookZ) * kLook;
 
     camera.lookAt(camState.lookX, camState.lookY, camState.lookZ);

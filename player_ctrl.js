@@ -1,13 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.9 (75m Elevator/Knockback Relaxation, 50m Furnace Hitbox, 35.8° Ladder Gate, Footstep SFX & Clear Heart/0.10s Quip - Pattern B Phase 8)
+ * @version v1.10 (Smooth Ladder Side-Exit & Same-Ladder Regrab CD, 0.10s Punch Buffer & Boss Abduction Stage Clear - Phase 9)
  * @changes
- *   - 75m 循環エレベーター着地キャッチ横猶予を +0.20 → +0.26、リフト→島フロア水平移乗の段差許容を 0.38 → 0.45 へ拡大
- *   - オイル炉（50m 3F 中央炉等）の接触判定を 0.56×0.68 → 0.44×0.55 へ緩和
- *   - 75m（stageDef.hasAbyss）での通常被弾ノックバックを vx=±1.8, vy=4.2 へ軽減（狭い島からの転落を大幅軽減）
- *   - はしご吸着ゲートを absMy > 0.48 && absMy >= absMx * 0.72（35.8°・dom_ui.js ジョグドット閾値と完全同期）へ調整
- *   - 歩行およびはしご昇降時の 0.18 秒周期足音 sound.playStep(isLadder) を追加
- *   - triggerStageClear() にて spawnClearHeart(def) を呼び出し、scheduleHeroineGoalQuip() の遅延を 0.10 秒へ統一
+ *   - はしご上下端の横スムーズ離脱条件を 0.36u・absMx > 0.50 && absMx > absMy * 1.15 へ緩和し、誤即離脱を防ぐ方向ガード（上端 my >= -0.15 / 下端 my <= 0.15）と直前同一はしご限定の再吸着クールダウン（0.22 秒）を追加
+ *   - 0.10 秒のパンチ先行入力バッファ（punchBufferTimer）を追加し、はしご吸着・被弾・安全復帰・クリア・ゲームオーバー・ステージ開始時に確実にクリアして暴発を防止
+ *   - triggerStageClear() にて presentation.js の initStageClearSequence(def) を呼び出す構成へ切替し、25m / 50m / 75m のボス Death モーション再生を廃止（ボス急襲・ハート割れ・ヒロイン拉致演出へ接続）
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -89,11 +86,9 @@ import {
   getActiveDownGesture,
   clearDownGesture,
   syncDownGesture,
-  startGoalGestureSequence,
   resetGoalGestureSequence,
   resetHeroineGoalQuip,
-  scheduleHeroineGoalQuip,
-  spawnClearHeart,
+  initStageClearSequence,
   initRivetReunionState
 } from './presentation.js?v=1';
 
@@ -117,6 +112,17 @@ let airVisualOffsetY = 0;
 /** 歩行・はしご昇降時の足音発火周期タイマー（0.18 秒間隔） */
 const STEP_SOUND_INTERVAL_SEC = 0.18;
 let stepSoundTimer = 0;
+
+/** パンチ先行入力バッファ（0.10 秒）・直前同一はしご再吸着クールダウン（0.22 秒） */
+const PLAYER_PUNCH_BUFFER_TIME = 0.10;
+const LADDER_REGRAB_COOLDOWN_SEC = 0.22;
+let punchBufferTimer = 0;
+let lastExitedLadder = null;
+let ladderRegrabCooldown = 0;
+
+/** ステージ開始・リトライ・デバッグワープ検知用ガード */
+let lastPlayerStageDef = null;
+let lastPlayerElapsedSec = -1;
 
 /**
  * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < 0.72）にあるか判定
@@ -331,6 +337,9 @@ function warpPlayerToSafeRecovery() {
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
   stepSoundTimer = 0;
+  punchBufferTimer = 0;
+  lastExitedLadder = null;
+  ladderRegrabCooldown = 0;
 
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, 0);
@@ -365,6 +374,9 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   resetGoalGestureSequence();
   resetHeroineGoalQuip();
   player.punchTimer = 0;
+  punchBufferTimer = 0;
+  lastExitedLadder = null;
+  ladderRegrabCooldown = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -449,6 +461,9 @@ export function hurtPlayer(knockDir = 0, options = {}) {
   // 残ライフあり：落下系は直前安全床へ即時復帰、通常接触はノックバック（75mは島転落防止のため控えめ）
   player.invulnTimer = PLAYER_INVULN_DURATION;
   gameState.shakeTimer = 0.24;
+  punchBufferTimer = 0;
+  lastExitedLadder = null;
+  ladderRegrabCooldown = 0;
 
   if (isFallDamage || fromAbyss) {
     warpPlayerToSafeRecovery();
@@ -528,6 +543,9 @@ export function triggerStageClear() {
   player.vx = 0;
   player.vy = 0;
   player.punchTimer = 0;
+  punchBufferTimer = 0;
+  lastExitedLadder = null;
+  ladderRegrabCooldown = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -540,10 +558,7 @@ export function triggerStageClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
-  spawnClearHeart(def);
-  startGoalGestureSequence();
-  scheduleHeroineGoalQuip(0.10);
-  if (world3D.bossAnim) world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
+  initStageClearSequence(def);
 
   gameState.afterglowTimer = AFTERGLOW_CLEAR_MS * 0.001;
 }
@@ -599,6 +614,9 @@ export function triggerRivetCollapseClear() {
   player.vx = 0;
   player.vy = 0;
   player.punchTimer = 0;
+  punchBufferTimer = 0;
+  lastExitedLadder = null;
+  ladderRegrabCooldown = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -729,6 +747,19 @@ export function updatePlayer(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (safeDt <= 0) return;
 
+  // ステージ開始・リトライ・デバッグワープ時に一時入力バッファ＆はしご再吸着保護を安全初期化
+  const curElapsed = safeFinite(gameState.elapsedStageSec, 0);
+  if (stageDef !== lastPlayerStageDef || curElapsed < lastPlayerElapsedSec - 0.001) {
+    lastPlayerStageDef = stageDef;
+    punchBufferTimer = 0;
+    lastExitedLadder = null;
+    ladderRegrabCooldown = 0;
+    ladderCeilingBlockFloorIdx = -1;
+    airVisualOffsetY = 0;
+    stepSoundTimer = 0;
+  }
+  lastPlayerElapsedSec = curElapsed;
+
   // 100m 遅延崩落タイマーを床判定と同一ステップで同期更新
   updateRivetHoleDelays(safeDt);
 
@@ -743,6 +774,13 @@ export function updatePlayer(dt) {
   // 各種タイマー減算
   if (player.coyoteTimer > 0) player.coyoteTimer = Math.max(0, player.coyoteTimer - safeDt);
   if (player.jumpBufferTimer > 0) player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - safeDt);
+  if (punchBufferTimer > 0) punchBufferTimer = Math.max(0, punchBufferTimer - safeDt);
+  if (ladderRegrabCooldown > 0) {
+    ladderRegrabCooldown = Math.max(0, ladderRegrabCooldown - safeDt);
+    if (ladderRegrabCooldown <= 0) {
+      lastExitedLadder = null;
+    }
+  }
   if (player.punchTimer > 0) player.punchTimer = Math.max(0, player.punchTimer - safeDt);
   if (player.punchCooldown > 0) player.punchCooldown = Math.max(0, player.punchCooldown - safeDt);
   if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - safeDt);
@@ -755,24 +793,30 @@ export function updatePlayer(dt) {
     }
   }
 
-  // パンチ入力取り込み（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ）
+  // パンチ先行入力バッファ取り込み（0.10 秒・はしご中は予約しない）
   if (inputState.punchPressed) {
     inputState.punchPressed = false;
-    if (player.punchCooldown <= 0 && !player.onLadder) {
-      clearDownGesture(true);
-      player.punchTimer = PLAYER_PUNCH_DURATION;
-      player.punchCooldown = PLAYER_PUNCH_COOLDOWN;
-      sound.playPunch();
-      if (world3D.playerAnim) {
-        world3D.playerAnim.play('Punch', {
-          loop: THREE.LoopOnce,
-          timeScale: 1.75,
-          fade: 0.05,
-          force: true
-        });
-      }
-      player.vx = sanitizeVelocity(player.vx + player.facing * 2.1, 12);
+    if (!player.onLadder) {
+      punchBufferTimer = PLAYER_PUNCH_BUFFER_TIME;
     }
+  }
+
+  // パンチ発火（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ）
+  if (punchBufferTimer > 0 && player.punchCooldown <= 0 && !player.onLadder) {
+    punchBufferTimer = 0;
+    clearDownGesture(true);
+    player.punchTimer = PLAYER_PUNCH_DURATION;
+    player.punchCooldown = PLAYER_PUNCH_COOLDOWN;
+    sound.playPunch();
+    if (world3D.playerAnim) {
+      world3D.playerAnim.play('Punch', {
+        loop: THREE.LoopOnce,
+        timeScale: 1.75,
+        fade: 0.05,
+        force: true
+      });
+    }
+    player.vx = sanitizeVelocity(player.vx + player.facing * 2.1, 12);
   }
 
   // --------------------------------------------------------------------------
@@ -788,6 +832,7 @@ export function updatePlayer(dt) {
     const ladders = stageDef.ladders;
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
+      if (ladderRegrabCooldown > 0 && lad === lastExitedLadder) continue;
       if (Math.abs(player.x - lad.x) >= 0.72) continue;
 
       const curTopY = getLadderCurrentTopY(lad, simTimeSec);
@@ -799,6 +844,7 @@ export function updatePlayer(dt) {
         player.onElevator = null;
         player.grounded = false;
         clearDownGesture();
+        punchBufferTimer = 0;
         player.vx = 0;
         player.vy = 0;
         player.wasFalling = false;
@@ -814,6 +860,7 @@ export function updatePlayer(dt) {
         player.y = lad.yTop - 0.14;
         player.grounded = false;
         clearDownGesture();
+        punchBufferTimer = 0;
         player.vx = 0;
         player.vy = 0;
         player.wasFalling = false;
@@ -849,6 +896,8 @@ export function updatePlayer(dt) {
       const isBelowTopExitZone = player.y < lad.yTop - 0.45;
 
       player.onLadder = null;
+      lastExitedLadder = lad;
+      ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       player.vx = mx * 4.4;
       player.jumpBufferTimer = 0;
       player.fallStartY = player.y;
@@ -871,6 +920,8 @@ export function updatePlayer(dt) {
       player.y = lad.yTop;
       player.currentFloorIdx = lad.toFloor;
       player.onLadder = null;
+      lastExitedLadder = lad;
+      ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       player.grounded = true;
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
@@ -879,28 +930,45 @@ export function updatePlayer(dt) {
       player.y = lad.yBottom;
       player.currentFloorIdx = lad.fromFloor;
       player.onLadder = null;
+      lastExitedLadder = lad;
+      ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       player.grounded = true;
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
-    } else if (topConnected && (lad.yTop - player.y) <= 0.24 && absMx > 0.65 && absMy < 0.30) {
-      // 上端付近での横スムーズ離脱（傾斜床の現在X床高へ厳密着地）
+    } else if (
+      topConnected &&
+      (lad.yTop - player.y) <= 0.36 &&
+      absMx > 0.50 &&
+      absMx > absMy * 1.15 &&
+      my >= -0.15
+    ) {
+      // 上端付近での横スムーズ離脱（下押し中の誤離脱防止＋直前同一はしご限定 CD）
       const targetFl = stageDef.floors[lad.toFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yTop;
       player.y = landY;
       player.currentFloorIdx = lad.toFloor;
       player.onLadder = null;
+      lastExitedLadder = lad;
+      ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       player.grounded = true;
       player.wasFalling = false;
       player.fallStartY = landY;
       player.facing = mx > 0 ? 1 : -1;
       tryRecordCurrentSafePoint(stageDef);
-    } else if ((player.y - lad.yBottom) <= 0.24 && absMx > 0.65 && absMy < 0.30) {
-      // 下端付近での横スムーズ離脱（傾斜床の現在X床高へ厳密着地）
+    } else if (
+      (player.y - lad.yBottom) <= 0.36 &&
+      absMx > 0.50 &&
+      absMx > absMy * 1.15 &&
+      my <= 0.15
+    ) {
+      // 下端付近での横スムーズ離脱（上押し中の誤即離脱防止＋直前同一はしご限定 CD）
       const targetFl = stageDef.floors[lad.fromFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yBottom;
       player.y = landY;
       player.currentFloorIdx = lad.fromFloor;
       player.onLadder = null;
+      lastExitedLadder = lad;
+      ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       player.grounded = true;
       player.wasFalling = false;
       player.fallStartY = landY;

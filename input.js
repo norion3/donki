@@ -1,9 +1,9 @@
 /**
  * input.js
- * @version v1.2 (CSS-Synced Jog Reset & Non-Playing Action Button Guard - Phase 9)
+ * @version v1.3 (Jog Upper Clamping & Window Touch Failsafe Bubbling Fix - Phase 8)
  * @changes
- *   - resetJogVisual() の #jog-base インライン left/top 上書き（'50%'）を空文字クリア（''）へ変更し、style.js の CSS 基準位置（ホームバー回避・高さ調整）との完全同期を実現
- *   - bindActionButtons() の touchstart/mousedown および pressJump()/pressPunch() へ canAcceptGameplayInput() ガードを追加し、余韻・演出中のボタン凹み表示およびタッチID／マウス状態残留を防止
+ *   - applySyncedJogOrigin() の上端クランプ minLocalY を Math.min(Math.max(JOG_EDGE_MIN_PX, jogRectCache.baseSize * 0.42), jogRectCache.height * 0.5) へ変更し、上入力 Leash 追従時の 1F 鉄骨へのはみ出しを解消
+ *   - bindGlobalCancelFailsafes() の window 側 touchend / touchcancel リスナーを capture: false（バブリング段階）へ変更し、マルチタッチ連打時に各操作ボタンの preventDefault() がスキップされる競合を解消
  *
  * Tier 4 入力モジュール：iOS WebKit 最適化マルチタッチ入力・ジェスチャー遮断・安全キャンセル制御
  */
@@ -199,14 +199,17 @@ function resetJogVisual() {
 }
 
 /**
- * 論理原点と視覚ベース位置を最小外枠余白＋右端ユーティリティ絶縁上限で完全同期設定する
+ * 論理原点と視覚ベース位置を最小外枠余白＋上端はみ出し防止＋右端ユーティリティ絶縁上限で完全同期設定する
  * @param {number} rawLocalX
  * @param {number} rawLocalY
  */
 function applySyncedJogOrigin(rawLocalX, rawLocalY) {
   const minLocalX = Math.min(JOG_EDGE_MIN_PX, jogRectCache.width * 0.5);
   const maxLocalX = Math.max(minLocalX, jogRectCache.width - JOG_EDGE_RIGHT_MARGIN_PX);
-  const minLocalY = Math.min(JOG_EDGE_MIN_PX, jogRectCache.height * 0.5);
+  const minLocalY = Math.min(
+    Math.max(JOG_EDGE_MIN_PX, jogRectCache.baseSize * 0.42),
+    jogRectCache.height * 0.5
+  );
   const maxLocalY = Math.max(minLocalY, jogRectCache.height - JOG_EDGE_MIN_PX);
 
   const localX = clamp(safeFinite(rawLocalX, jogRectCache.width * 0.5), minLocalX, maxLocalX);
@@ -675,7 +678,7 @@ function bindKeyboardControls() {
  * グローバル安全キャンセル＆フェイルセーフ監視（通知・アプリ切替・指0本検出で固着/誤発射根絶）
  */
 function bindGlobalCancelFailsafes() {
-  // 画面外で指を離した場合の個別指ID追尾解放
+  // 画面外で指を離した場合の個別指ID追尾解放（バブリング段階で受け、操作ボタン側の preventDefault を妨害しない）
   window.addEventListener('touchend', (e) => {
     lastTouchTimeMs = Date.now();
     if (jogTouchId !== null && findTouchById(e.changedTouches, jogTouchId)) {
@@ -693,9 +696,9 @@ function bindGlobalCancelFailsafes() {
       if (jumpTouchId !== null) releaseJump();
       if (punchTouchId !== null) releasePunch();
     }
-  }, { passive: true, capture: true });
+  }, { passive: true, capture: false });
 
-  // 操作中断イベント（touchcancel）は必ず誤発射しない専用キャンセルへ委譲
+  // 操作中断イベント（touchcancel）は必ず誤発射しない専用キャンセルへ委譲（バブリング段階）
   window.addEventListener('touchcancel', (e) => {
     lastTouchTimeMs = Date.now();
     if (jogTouchId !== null && findTouchById(e.changedTouches, jogTouchId)) {
@@ -712,7 +715,7 @@ function bindGlobalCancelFailsafes() {
       cancelJump();
       cancelPunch();
     }
-  }, { passive: true, capture: true });
+  }, { passive: true, capture: false });
 
   // アプリ切替・通知割り込み・タブ非表示時は全入力を安全キャンセル（誤発射ゼロ）
   window.addEventListener('blur', resetInputState);

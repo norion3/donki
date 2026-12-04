@@ -1,11 +1,9 @@
 /**
  * audio.js
- * @version v1.1 (8bit Arcade BGM Engine, Footsteps & Jack/Boss Pitch-Slide SFX - Pattern B Phase 3)
+ * @version v1.2 (Clear Abduction Heart-Break 8bit SFX - Phase 3)
  * @changes
- *   - Web Audio Lookahead スケジューラ（40ms 刻み・120ms 先読み・バックグラウンド復帰バースト防止ガード＆非表示自動停止付）による完全オリジナル 8bit BGM エンジン（25m / 50m / 75m / 100m の4ステージ別低音ベース主体アレンジ ＋ ハイパー専用高速曲 168 BPM ＋ 残り 1.5秒警告変化）および syncBgm() / pauseBgm() を追加
- *   - 歩行・はしご昇降用のリズミカルな足音 playStep(isLadder) を追加
- *   - 75m バウンドジャッキ跳躍音 playJackBounce(sourceKey)・右端落下ピッチスライド音 playJackDrop()・100m ボス大墜落ピッチスライド音 playBossFall() を追加
- *   - クリア（playClear）およびゲームオーバー（playGameOver）再生時に BGM を即停止してファンファーレを優先するよう連動
+ *   - 25m / 50m / 75m ステージクリア時のボス急襲・ハート割れ演出用の切ない 8bit ひび割れ効果音 playHeartBreak() を追加
+ *   - MIN_INTERVAL_MS へ heartBreak（180ms）を追加し、統合エクスポート sound オブジェクトへ playHeartBreak を公開
  *
  * Tier 1 基盤モジュール：GRAVITY iOS WebKit 最適化 Pure Web Audio API 動的音響エンジン
  */
@@ -66,7 +64,8 @@ const MIN_INTERVAL_MS = Object.freeze({
   step: 90,
   jackBounce: 55,
   jackDrop: 140,
-  bossFall: 260
+  bossFall: 260,
+  heartBreak: 180
 });
 
 /**
@@ -980,7 +979,7 @@ export function resetAudioRuntime() {
 }
 
 /* ============================================================================
- * 7. 全18種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
+ * 7. 全19種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
  * ========================================================================== */
 
 /** 1) ジャンプ */
@@ -1286,6 +1285,56 @@ export function playBossFall() {
   });
 }
 
+/** 19) クリア時ハート割れ演出用の切ない 8bit ひび割れ音（主役音） */
+export function playHeartBreak() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('heartBreak')) return;
+  triggerLeadDucking(240);
+  const t = a.ctx.currentTime;
+  // ガラス／ハートに亀裂が入る軽いクラックノイズ
+  scheduleNoise(a.ctx, a.dest, {
+    filterType: 'bandpass',
+    freq: 2400,
+    endFreq: 950,
+    q: 1.8,
+    duration: 0.055,
+    attack: 0.002,
+    gain: 0.19,
+    startTime: t
+  });
+  // 切ない8bit 下降フレーズ（割れ落ちる余韻）
+  scheduleTone(a.ctx, a.dest, {
+    type: 'square',
+    freq: 659.25,
+    endFreq: 523.25,
+    duration: 0.09,
+    attack: 0.003,
+    gain: 0.14,
+    filterFreq: 2100,
+    startTime: t + 0.01
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 493.88,
+    endFreq: 349.23,
+    duration: 0.18,
+    attack: 0.004,
+    gain: 0.20,
+    filterFreq: 1850,
+    startTime: t + 0.095
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 349.23,
+    endFreq: 261.63,
+    duration: 0.22,
+    attack: 0.004,
+    gain: 0.18,
+    filterFreq: 1650,
+    startTime: t + 0.22
+  });
+}
+
 /* ============================================================================
  * 8. 統合オブジェクトエクスポート（既存呼び出し規約との親和性確保）
  * ========================================================================== */
@@ -1316,5 +1365,6 @@ export const sound = Object.freeze({
   playStep,
   playJackBounce,
   playJackDrop,
-  playBossFall
+  playBossFall,
+  playHeartBreak
 });

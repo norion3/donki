@@ -1,9 +1,11 @@
 /**
  * stages.js
- * @version v1.4 (75m Elevator Speed/Width & Bouncing Jack Calibration - Pattern B Phase 2)
+ * @version v1.5 (Arcade 25m Single Top Ladder & Full 4-Stage Ladder/Object De-Overlap - Phase 2)
  * @changes
- *   - 75m（STAGE_75M）の循環エレベーター（elev_left / elev_right）の速度を 1.70 から 1.15 u/s へ、幅 width を 1.35 から 1.56（半幅 0.78・左右クリアランス確保）へ緩和調整
- *   - 75m（STAGE_75M）のバウンドジャッキ発射設定（jackSpawner）の横速度 speed を 3.15 から 2.50 へ、跳躍初速 bounceVy を 6.4 から 6.6（6F鉄骨下面との安全隙間確保版）へ緩和調整
+ *   - 25m（STAGE_25M）の 6F→7F ゴールはしごをオリジナル準拠で右 1 本（x: +1.9）へ統一し、6F 中央左のはしご干渉を解消
+ *   - 50m（STAGE_50M）のはしご配置を ±3.60 / ±2.25 / ±3.20 / ±4.20 へ再配置して上下被りを解消し、開始位置を x: -4.45、1F 木箱を x: +1.60、3F 木箱を x: ±1.50 へ非干渉調整
+ *   - 75m（STAGE_75M）の中島はしごを ±0.36、右島はしごを 3.35 / 4.45 / 3.35 / 4.45 の完全ジグザグ配置へ変更し、中島木箱を 5F（x: -1.40）、右島木箱を右島 1（x: +4.45）、コインを中島 1（+0.36）・右島 2（+3.90）・右島 4（+3.90）へ調整
+ *   - 100m（STAGE_100M）の外周はしごを ±4.35 / ±3.15 / ±3.75 / ±3.15 へジグザグ再配置し、2F 木箱を x: +3.75、2F 空中電池を x: -3.80、2F コインを -3.75 / +1.60（木箱重複回避）、4F コインを ±3.45 へ調整
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -157,7 +159,7 @@ function finalizeStageDef(raw) {
 
 /**
  * Stage 1 (index 0): 25m — IRON GIRDERS
- * オリジナル完全準拠・6層ジグザグ鉄骨＋7段目ヒロインバルコニー
+ * オリジナル完全準拠・6層ジグザグ鉄骨＋7段目ヒロインバルコニー（6F→7F 右1本化）
  */
 const STAGE_25M = finalizeStageDef({
   index: 0,
@@ -195,8 +197,7 @@ const STAGE_25M = finalizeStageDef({
     { x:  1.4, fromFloor: 3, toFloor: 4 }, // 4F→5F 中央サブはしご
     { x:  4.0, fromFloor: 4, toFloor: 5 }, // 5F→6F メイン右はしご
     { x: -0.4, fromFloor: 4, toFloor: 5 }, // 5F→6F 中央サブはしご
-    { x:  1.9, fromFloor: 5, toFloor: 6 }, // 6F→7F ゴール右はしご
-    { x: -0.6, fromFloor: 5, toFloor: 6 }  // 6F→7F ゴール左はしご
+    { x:  1.9, fromFloor: 5, toFloor: 6 }  // 6F→7F ゴール右はしご（オリジナル準拠1本化）
   ],
   furnaces: [
     { floorIdx: 0, x: -4.65, label: 'oil_furnace' }
@@ -274,7 +275,7 @@ const STAGE_50M = finalizeStageDef({
       id: 1, label: 'floor_2f_conveyor', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 2.90, yRight: 2.90, color: 0x0ea5e9, hasSteps: false,
       conveyor: Object.freeze({ baseSpeed: 1.55, initialDir: 1, reverseInterval: 7.5, warnSec: 1.2 })
     },
-    // 3F: 中央オイル炉フロア（⚡電池配置）
+    // 3F: 中央オイル炉フロア
     { id: 2, label: 'floor_3f_furnace', xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 5.80, yRight: 5.80, color: 0x38bdf8, hasSteps: false },
     // 4F: 高速反転ベルトコンベア②
     {
@@ -287,19 +288,19 @@ const STAGE_50M = finalizeStageDef({
     { id: 5, label: 'floor_6f_goal', xMin: -1.6, xMax: 2.2, yLeft: STAGE_TOP_Y, yRight: STAGE_TOP_Y, color: 0xfbbf24, hasSteps: false }
   ],
   ladders: [
-    { x: -3.8, fromFloor: 0, toFloor: 1 },
-    { x:  0.0, fromFloor: 0, toFloor: 1 },
-    { x:  3.8, fromFloor: 0, toFloor: 1 },
-    { x: -2.4, fromFloor: 1, toFloor: 2 },
-    { x:  2.4, fromFloor: 1, toFloor: 2 },
-    { x: -3.8, fromFloor: 2, toFloor: 3 },
-    { x:  3.8, fromFloor: 2, toFloor: 3 },
+    { x: -3.60, fromFloor: 0, toFloor: 1 },
+    { x:  0.0,  fromFloor: 0, toFloor: 1 },
+    { x:  3.60, fromFloor: 0, toFloor: 1 },
+    { x: -2.25, fromFloor: 1, toFloor: 2 },
+    { x:  2.25, fromFloor: 1, toFloor: 2 },
+    { x: -3.20, fromFloor: 2, toFloor: 3 },
+    { x:  3.20, fromFloor: 2, toFloor: 3 },
     // 4F→5F 左右の電動伸縮スライドはしご（交互に伸縮）
-    { x: -4.2, fromFloor: 3, toFloor: 4, retractable: true, period: 6.4, phaseOffset: 0.0, extendRatio: 0.56 },
-    { x:  4.2, fromFloor: 3, toFloor: 4, retractable: true, period: 6.4, phaseOffset: 3.2, extendRatio: 0.56 },
+    { x: -4.20, fromFloor: 3, toFloor: 4, retractable: true, period: 6.4, phaseOffset: 0.0, extendRatio: 0.56 },
+    { x:  4.20, fromFloor: 3, toFloor: 4, retractable: true, period: 6.4, phaseOffset: 3.2, extendRatio: 0.56 },
     // 5F→6F ゴールはしご
-    { x: -1.0, fromFloor: 4, toFloor: 5 },
-    { x:  1.6, fromFloor: 4, toFloor: 5 }
+    { x: -1.0,  fromFloor: 4, toFloor: 5 },
+    { x:  1.6,  fromFloor: 4, toFloor: 5 }
   ],
   furnaces: [
     { floorIdx: 2, x: 0.0, label: 'oil_furnace_center' }
@@ -316,7 +317,7 @@ const STAGE_50M = finalizeStageDef({
     spawnFromFurnace: true,
     spawnPositions: [{ floorIdx: 2, x: 0.0 }]
   },
-  playerSpawn: { floorIdx: 0, x: -4.2, facing: 1 },
+  playerSpawn: { floorIdx: 0, x: -4.45, facing: 1 },
   boss: {
     floorIdx: 4,
     x: 0.0,
@@ -333,10 +334,10 @@ const STAGE_50M = finalizeStageDef({
     { floorIdx: 2, x:  2.8, type: 'walker', speed: 1.55, dir: -1 }
   ],
   crates: [
-    { floorIdx: 0, x:  0.0, hasBattery: false },
-    { floorIdx: 2, x: -1.6, hasBattery: false },
-    { floorIdx: 2, x:  1.6, hasBattery: false },
-    { floorIdx: 3, x:  0.0, hasBattery: false }
+    { floorIdx: 0, x:  1.60, hasBattery: false },
+    { floorIdx: 2, x: -1.50, hasBattery: false },
+    { floorIdx: 2, x:  1.50, hasBattery: false },
+    { floorIdx: 3, x:  0.0,  hasBattery: false }
   ],
   batteries: [
     { floorIdx: 1, x: 1.25 },
@@ -391,17 +392,17 @@ const STAGE_75M = finalizeStageDef({
   ],
   ladders: [
     // 左島連絡はしご
-    { x: -4.2, fromFloor: 0, toFloor: 1 },
-    // 中央島はしご塔
-    { x:  0.0, fromFloor: 2, toFloor: 3 },
-    { x:  0.0, fromFloor: 3, toFloor: 4 },
-    // 右島連続はしご塔（右島1→2→3→4→5F）
-    { x:  4.4, fromFloor: 5, toFloor: 6 },
-    { x:  3.4, fromFloor: 6, toFloor: 7 },
-    { x:  4.4, fromFloor: 7, toFloor: 8 },
-    { x:  4.4, fromFloor: 8, toFloor: 9 },
+    { x: -4.2,  fromFloor: 0, toFloor: 1 },
+    // 中央島はしご塔（±0.36 ジグザグ配置）
+    { x: -0.36, fromFloor: 2, toFloor: 3 },
+    { x:  0.36, fromFloor: 3, toFloor: 4 },
+    // 右島連続はしご塔（右島1→2→3→4→5F：完全ジグザグ配置）
+    { x:  3.35, fromFloor: 5, toFloor: 6 },
+    { x:  4.45, fromFloor: 6, toFloor: 7 },
+    { x:  3.35, fromFloor: 7, toFloor: 8 },
+    { x:  4.45, fromFloor: 8, toFloor: 9 },
     // 5F→6F ゴールはしご（5Fを左へ進んでジャッキを潜り抜けて登る）
-    { x:  0.9, fromFloor: 9, toFloor: 10 }
+    { x:  0.9,  fromFloor: 9, toFloor: 10 }
   ],
   furnaces: [],
   elevators: [
@@ -444,21 +445,21 @@ const STAGE_75M = finalizeStageDef({
     { floorIdx: 7, x:  4.0, type: 'spiky',  speed: 1.15, dir: -1 }
   ],
   crates: [
-    { floorIdx: 3, x: 0.0, hasBattery: false },
-    { floorIdx: 6, x: 4.2, hasBattery: false },
-    { floorIdx: 9, x: 2.5, hasBattery: false }
+    { floorIdx: 9, x: -1.40, hasBattery: false },
+    { floorIdx: 5, x:  4.45, hasBattery: false },
+    { floorIdx: 9, x:  2.5,  hasBattery: false }
   ],
   batteries: [
     { floorIdx: 1, x: -3.40 },
     { floorIdx: 9, x:  3.45 }
   ],
   coins: [
-    { floorIdx: 1, x: -4.6 },
-    { floorIdx: 2, x:  0.0 },
-    { floorIdx: 4, x:  0.0 },
-    { floorIdx: 5, x:  3.8 },
-    { floorIdx: 8, x:  3.4 },
-    { floorIdx: 9, x: -0.4 }
+    { floorIdx: 1, x: -4.6  },
+    { floorIdx: 2, x:  0.36 },
+    { floorIdx: 4, x:  0.0  },
+    { floorIdx: 6, x:  3.90 },
+    { floorIdx: 8, x:  3.90 },
+    { floorIdx: 9, x: -0.4  }
   ]
 });
 
@@ -502,23 +503,23 @@ const STAGE_100M = finalizeStageDef({
     { id: 5, label: 'floor_6f_top', xMin: -1.8, xMax: 1.8, yLeft: 14.70, yRight: 14.70, color: 0xfbbf24, hasSteps: false }
   ],
   ladders: [
-    // 1F→2F（杭穴 ±[1.875, 2.725] を完全回避）
-    { x: -4.2, fromFloor: 0, toFloor: 1 },
-    { x: -1.1, fromFloor: 0, toFloor: 1 },
-    { x:  1.1, fromFloor: 0, toFloor: 1 },
-    { x:  4.2, fromFloor: 0, toFloor: 1 },
+    // 1F→2F（杭穴 ±[1.875, 2.725] を完全回避・外周ジグザグ配置）
+    { x: -4.35, fromFloor: 0, toFloor: 1 },
+    { x: -1.1,  fromFloor: 0, toFloor: 1 },
+    { x:  1.1,  fromFloor: 0, toFloor: 1 },
+    { x:  4.35, fromFloor: 0, toFloor: 1 },
     // 2F→3F
-    { x: -3.8, fromFloor: 1, toFloor: 2 },
-    { x:  0.0, fromFloor: 1, toFloor: 2 },
-    { x:  3.8, fromFloor: 1, toFloor: 2 },
+    { x: -3.15, fromFloor: 1, toFloor: 2 },
+    { x:  0.0,  fromFloor: 1, toFloor: 2 },
+    { x:  3.15, fromFloor: 1, toFloor: 2 },
     // 3F→4F
-    { x: -3.4, fromFloor: 2, toFloor: 3 },
-    { x: -1.2, fromFloor: 2, toFloor: 3 },
-    { x:  1.2, fromFloor: 2, toFloor: 3 },
-    { x:  3.4, fromFloor: 2, toFloor: 3 },
+    { x: -3.75, fromFloor: 2, toFloor: 3 },
+    { x: -1.2,  fromFloor: 2, toFloor: 3 },
+    { x:  1.2,  fromFloor: 2, toFloor: 3 },
+    { x:  3.75, fromFloor: 2, toFloor: 3 },
     // 4F→5F（ボス中央を避けて左右から登る）
-    { x: -3.1, fromFloor: 3, toFloor: 4 },
-    { x:  3.1, fromFloor: 3, toFloor: 4 }
+    { x: -3.15, fromFloor: 3, toFloor: 4 },
+    { x:  3.15, fromFloor: 3, toFloor: 4 }
   ],
   furnaces: [],
   elevators: [],
@@ -561,21 +562,21 @@ const STAGE_100M = finalizeStageDef({
     { floorIdx: 2, x: 0.0, type: 'spiky',  speed: 1.35, dir:  1 }
   ],
   crates: [
-    { floorIdx: 1, x: 0.0, hasBattery: false },
-    { floorIdx: 3, x: 0.0, hasBattery: false }
+    { floorIdx: 1, x: 3.75, hasBattery: false },
+    { floorIdx: 3, x: 0.0,  hasBattery: false }
   ],
   batteries: [
-    { floorIdx: 1, x: -3.00 },
+    { floorIdx: 1, x: -3.80 },
     { floorIdx: 4, x:  1.65 }
   ],
   coins: [
-    { floorIdx: 0, x:  0.0 },
-    { floorIdx: 1, x: -3.6 },
-    { floorIdx: 1, x:  3.6 },
-    { floorIdx: 2, x: -1.2 },
-    { floorIdx: 2, x:  1.2 },
-    { floorIdx: 3, x: -3.1 },
-    { floorIdx: 3, x:  3.1 }
+    { floorIdx: 0, x:  0.0  },
+    { floorIdx: 1, x: -3.75 },
+    { floorIdx: 1, x:  1.60 },
+    { floorIdx: 2, x: -1.2  },
+    { floorIdx: 2, x:  1.2  },
+    { floorIdx: 3, x: -3.45 },
+    { floorIdx: 3, x:  3.45 }
   ]
 });
 

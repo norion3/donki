@@ -1,16 +1,16 @@
 /**
  * presentation.js
- * @version v1.1 (Quip & Goal-Quip Dedicated Tones, 0.10s Goal Quip Delay & Clear SVG Heart - Pattern B Phase 6)
+ * @version v1.2 (Arcade Quip Refresh & Outer Anchors, Boss Abduction/Heartbreak Clear & Opening Intro Cutscene - Phase 7)
  * @changes
- *   - プレイ中のヒロイン＆巨大ボスの英語セリフ出力トーンを専用滞在スタイル用の 'quippink' / 'quiprose' へ切替
- *   - ゴール時のヒロイン英語メッセージを遅延 0.10 秒＋専用トーン 'goalpink' へ変更（100m 6F 自動合流着地時の呼び出しも 0.10 秒へ統一しクリア余韻内のブツ切りを防止）
- *   - ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央へ自前 SVG ハート（非空テキスト 'HEART'＋トーン 'clearheart'）を予約表示する spawnClearHeart() を追加
- *   - bossCtrl インポートを保持し、既存の永続シャッフルバッグ・自己修復ライフサイクルガード・余韻演出の挙動を維持
+ *   - プレイ中＆ゴール時の英語セリフを見慣れた英単語・英語擬音語リストへ刷新し、キャラ完全非重複の外側アンカー（ヒロイン quippinkl/r・ボス quiprosel/r wy = by + 0.92・ゴール頭上中央 midX, hr.y + 0.90）へ変更
+ *   - 25m / 50m / 75m ステージクリア演出（initStageClearSequence / updatePlayerStageClearAnim）を刷新し、喜びダンス＆待機ハート（clearhearthold）→ 1.04s〜1.52s の開始X正規化ボス急襲着地（clearFriendX + 0.92）→ playHeartBreak()＋ハートその場割れ（brokenheart）＆自機 No・OH NO! → ヒロイン前腕抱え上空拉致を実装
+ *   - 初回起動 ST 1-1 限定の 2.55 秒オープニング演出（initIntroCutscene / updateIntroCutscene / finishIntroCutscene / getIntroElapsedSec）を追加（スキップ・復帰時の全3キャラ定位置スナップ＆台詞クールダウン初期化付）
  *
- * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・余韻＆合流アニメーション統合管理（循環参照ゼロ）
+ * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
 
 import {
+  INTRO_CUTSCENE_SEC,
   clamp,
   safeFinite
 } from './constants.js?v=1';
@@ -41,7 +41,7 @@ import {
 } from './physics.js?v=1';
 
 /* ============================================================================
- * 1. 定数定義（ジェスチャー候補・ゴールパターン・英語セリフ・100m 合流尺）
+ * 1. 定数定義（ジェスチャー候補・ゴールパターン・見慣れた英語セリフ・演出尺）
  * ========================================================================== */
 
 /** 下ボタン用ジェスチャー候補（実在クリップのみ動的採用・Sitting 廃止） */
@@ -124,39 +124,53 @@ const GOAL_GESTURE_PATTERNS = Object.freeze([
   })
 ]);
 
-/** ゴール時のヒロイン短い英語メッセージ候補（6種・境界連続禁止シャッフルバッグ） */
+/** ゴール時のヒロイン見慣れた短い祝福メッセージ候補（6種・境界連続禁止シャッフルバッグ） */
 const HEROINE_GOAL_QUIPS = Object.freeze([
   'THANK YOU!',
   'MY HERO!',
-  'YOU DID IT!',
-  'AMAZING!',
-  'AWESOME!',
+  'GOOD JOB!',
+  'GREAT!',
+  'NICE!',
   'YAY!'
 ]);
 
-/** プレイ中のヒロイン＆巨大ボス短い英単語セリフ候補（各5種・境界連続禁止シャッフルバッグ） */
+/** プレイ中のヒロイン見慣れた短い助け求めセリフ候補（5種・境界連続禁止シャッフルバッグ） */
 const HEROINE_AMBIENT_QUIPS = Object.freeze([
   'HELP!',
+  'HELP ME!',
   'SAVE ME!',
   'HURRY!',
-  'HERE!',
-  'WATCH OUT!'
+  'HERE!'
 ]);
 
+/** プレイ中の巨大ボス見慣れた英語擬音語・笑いセリフ候補（5種・境界連続禁止シャッフルバッグ） */
 const BOSS_AMBIENT_QUIPS = Object.freeze([
   'ROAR!',
   'HAHA!',
   'GRRR!',
   'BOOM!',
-  'TRY ME!'
+  'BAM!'
 ]);
 
 /** プレイ中セリフの同時発話防止クールダウン（秒） */
 const AMBIENT_QUIP_COOLDOWN_SEC = 3.8;
 
+/** 25m / 50m / 75m クリア時ボス急襲・ハート割れ・ヒロイン拉致タイムライン定数（秒） */
+const CLEAR_SWOOP_START_SEC = 1.04;
+const CLEAR_SWOOP_DUR_SEC = 0.48;
+const CLEAR_SWOOP_END_SEC = CLEAR_SWOOP_START_SEC + CLEAR_SWOOP_DUR_SEC; // 1.52s
+const CLEAR_CLIMB_START_SEC = 1.74;
+const CLEAR_CLIMB_DUR_SEC = 1.11;
+
 /** 100m 崩落後の 6F 自動合流演出タイムライン定数（秒） */
 const RIVET_REUNION_START_SEC = 1.65;
 const RIVET_REUNION_JUMP_DUR = 0.70;
+
+/** 初回オープニング演出タイムライン定数（秒） */
+const INTRO_LEAP_DUR_SEC = 0.55;
+const INTRO_THUMP2_SEC = 1.05;
+const INTRO_HELP_SEC = 1.30;
+const INTRO_PLAYER_HOP_SEC = 1.85;
 
 /* ============================================================================
  * 2. モジュール内部ステート（永続シャッフルバッグ5種 ＋ 一時演出ステート）
@@ -193,6 +207,31 @@ const ambientQuipState = {
   lastQuipSimTime: -99
 };
 
+/** 25m / 50m / 75m クリア時ボス急襲・ハート割れ・ヒロイン拉致ステート */
+const stageClearState = {
+  active: false,
+  elapsed: 0,
+  phase: 'celebrate',
+  bossStartX: 0,
+  bossStartY: 0,
+  bossTargetX: 0,
+  bossTargetY: 0,
+  climbAnimStarted: false
+};
+
+/** 初回 ST 1-1 限定 2.55s オープニング演出ステート */
+const introState = {
+  active: false,
+  elapsed: 0,
+  stageDef: null,
+  bossStartX: -0.45,
+  bossStartY: 15.65,
+  thump1Done: false,
+  thump2Done: false,
+  helpDone: false,
+  playerHopDone: false
+};
+
 /** 100m 崩落後の 6F 自動合流実行ステート */
 const rivetReunionState = {
   elapsed: 0,
@@ -202,7 +241,7 @@ const rivetReunionState = {
   trailTimer: 0
 };
 
-/** 自己修復ライフサイクルガード（main.js 無変更でリスタート／ステージ切替／デバッグワープを自動検知） */
+/** 自己修復ライフサイクルガード（リスタート／ステージ切替／デバッグワープを自動検知） */
 const lifecycleGuard = {
   initialized: false,
   stageDef: null,
@@ -228,6 +267,19 @@ function resetTransientStates() {
 
   heroineGoalQuipState.pending = false;
   heroineGoalQuipState.delayTimer = 0;
+
+  stageClearState.active = false;
+  stageClearState.elapsed = 0;
+  stageClearState.phase = 'celebrate';
+  stageClearState.climbAnimStarted = false;
+
+  introState.active = false;
+  introState.elapsed = 0;
+  introState.stageDef = null;
+  introState.thump1Done = false;
+  introState.thump2Done = false;
+  introState.helpDone = false;
+  introState.playerHopDone = false;
 
   rivetReunionState.elapsed = 0;
   rivetReunionState.phase = 'wait';
@@ -464,8 +516,9 @@ export function scheduleHeroineGoalQuip(delaySec = 0.10) {
 /**
  * ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央へ自前 SVG ハートを表示予約する
  * @param {object|null} [stageDef]
+ * @param {boolean} [holdForBreak=false] true でボス急襲まで静止待機（clearhearthold）
  */
-export function spawnClearHeart(stageDef = stageRuntime.stageDef) {
+export function spawnClearHeart(stageDef = stageRuntime.stageDef, holdForBreak = false) {
   ensureLifecycleSync();
   const def = stageDef || stageRuntime.stageDef;
   const hr = def ? def.heroine : null;
@@ -476,11 +529,11 @@ export function spawnClearHeart(stageDef = stageRuntime.stageDef) {
   const midX = (targetPX + targetFX) * 0.5;
   const heartY = safeFinite(hr.y, 14.85) + 0.35;
 
-  enqueueFloatText(midX, heartY, 'HEART', 'clearheart');
+  enqueueFloatText(midX, heartY, 'HEART', holdForBreak ? 'clearhearthold' : 'clearheart');
 }
 
 /**
- * 予約中のヒロイン英語メッセージを時間更新し、到達時に内側オフセットで表示
+ * 予約中のヒロイン英語メッセージを時間更新し、到達時に 2 人の頭上中央（midX, hr.y + 0.90）へ表示
  * @param {number} dt 秒
  */
 function updateHeroineGoalQuip(dt) {
@@ -496,9 +549,11 @@ function updateHeroineGoalQuip(dt) {
   const phrase = drawFromShuffleBag(heroineGoalQuipBagState, HEROINE_GOAL_QUIPS);
   if (!phrase) return;
 
-  const qx = hr.x > 1.2 ? hr.x - 1.35 : hr.x + 1.25;
-  const qy = hr.y + 0.58;
-  enqueueFloatText(qx, qy, phrase, 'goalpink');
+  const targetPX = safeFinite(hr.clearPlayerX, hr.x - 0.85);
+  const targetFX = safeFinite(hr.clearFriendX, hr.x + 0.25);
+  const midX = (targetPX + targetFX) * 0.5;
+  const qy = safeFinite(hr.y, 14.85) + 0.90;
+  enqueueFloatText(midX, qy, phrase, 'goalpink');
 }
 
 /**
@@ -564,11 +619,11 @@ function updateGoalGestureSequence(dt) {
 }
 
 /* ============================================================================
- * 6. プレイ中の巨大ボス ＆ ヒロイン短い英単語セリフ（共有クールダウン時計）
+ * 6. プレイ中の巨大ボス ＆ ヒロイン短い英単語セリフ（外側アンカー・完全非重複）
  * ========================================================================== */
 
 /**
- * 巨大ボスの短い英単語セリフを画面端回避の内側オフセットで表示（共有クールダウン遵守）
+ * 巨大ボスの見慣れた擬音語セリフを外側アンカー（follow:'boss'・wy = by + 0.92）で表示
  * @param {object} stageDef
  * @returns {boolean} 発話した場合 true
  */
@@ -592,9 +647,10 @@ function emitBossQuipInternal(stageDef) {
 
   const bx = safeFinite(bossCtrl.x, 0);
   const by = safeFinite(bossCtrl.y, 11.9);
-  const bqX = bx < -1.5 ? bx + 1.30 : (bx > 1.5 ? bx - 1.30 : bx);
-  const bqY = by + 1.05;
-  enqueueFloatText(bqX, bqY, phrase, 'quiprose');
+  const placeRight = bx < -0.5 ? true : (bx > 0.5 ? false : (bossCtrl.dir <= 0));
+  const bqX = placeRight ? bx + 0.95 : bx - 0.95;
+  const bqY = by + 0.92;
+  enqueueFloatText(bqX, bqY, phrase, placeRight ? 'quiprosel' : 'quiproser');
   return true;
 }
 
@@ -615,7 +671,7 @@ export function notifyBossActionQuip(stageDef) {
 
 /**
  * プレイ中の巨大ボス＆ヒロインによる短い英単語セリフを控えめな間隔で更新
- * - 同時発話防止クールダウン（3.8秒）と画面端・HUD回避の内側自動オフセットを適用
+ * - 同時発話防止クールダウン（3.8秒）とキャラ非重複の外側アンカー配置を適用
  * @param {number} dt 秒
  * @param {object} stageDef
  */
@@ -640,7 +696,7 @@ export function updateAmbientQuips(dt, stageDef) {
     return;
   }
 
-  // ヒロインの短い英単語セリフ（projectWorldToScreen の +0.78 補正を考慮し HUD 被りを防止）
+  // ヒロインの短い助け求めセリフ（キャラ外側の空きスペースへ外側アンカー配置）
   if (ambientQuipState.heroineTimer <= 0 && stageDef.heroine) {
     ambientQuipState.heroineTimer = 8.5 + Math.random() * 4.0;
     ambientQuipState.silenceCooldown = AMBIENT_QUIP_COOLDOWN_SEC;
@@ -649,16 +705,17 @@ export function updateAmbientQuips(dt, stageDef) {
     const hr = stageDef.heroine;
     const hrx = safeFinite(hr.x, 0);
     const hry = safeFinite(hr.y, 14.85);
-    const hqX = hrx > 1.2 ? hrx - 1.35 : hrx + 1.25;
-    const hqY = hry - 0.15;
+    const placeLeft = hrx > 1.2;
+    const hqX = placeLeft ? hrx - 0.58 : hrx + 0.58;
+    const hqY = hry + 0.08;
     const phrase = drawFromShuffleBag(heroineAmbientQuipBagState, HEROINE_AMBIENT_QUIPS);
     if (phrase) {
-      enqueueFloatText(hqX, hqY, phrase, 'quippink');
+      enqueueFloatText(hqX, hqY, phrase, placeLeft ? 'quippinkr' : 'quippinkl');
     }
     return;
   }
 
-  // 巨大ボスの短い英単語セリフ（画面端回避のため内側オフセット適用）
+  // 巨大ボスの見慣れた英語擬音語セリフ（外側アンカー＋follow:'boss' 追従）
   if (
     ambientQuipState.bossTimer <= 0 &&
     stageDef.boss &&
@@ -671,8 +728,275 @@ export function updateAmbientQuips(dt, stageDef) {
 }
 
 /* ============================================================================
- * 7. 100m 崩落後 6F 自動合流初期化 ＆ 余韻（Afterglow）専用アニメーション更新
+ * 7. 初回 ST 1-1 限定 2.55 秒アーケード・オープニング演出
  * ========================================================================== */
+
+/**
+ * 初回起動オープニング演出の現在経過秒数を返す（タップスキップ 0.45s 判定用）
+ * @returns {number}
+ */
+export function getIntroElapsedSec() {
+  return introState.active ? introState.elapsed : 0;
+}
+
+/**
+ * 初回 ST 1-1 オープニング演出を初期化（ボスが最上階バルコニーから 6F 定位置へ飛び降り威嚇）
+ * @param {object|null} [stageDef]
+ */
+export function initIntroCutscene(stageDef = stageRuntime.stageDef) {
+  ensureLifecycleSync();
+  resetTransientStates();
+
+  const def = stageDef || stageRuntime.stageDef;
+  if (!def || !def.boss || !def.heroine) return;
+
+  introState.active = true;
+  introState.elapsed = 0;
+  introState.stageDef = def;
+  introState.thump1Done = false;
+  introState.thump2Done = false;
+  introState.helpDone = false;
+  introState.playerHopDone = false;
+
+  const hr = def.heroine;
+  introState.bossStartX = safeFinite(hr.x, 0.7) - 1.15;
+  introState.bossStartY = safeFinite(hr.y, 15.65);
+
+  bossCtrl.x = introState.bossStartX;
+  bossCtrl.y = introState.bossStartY;
+  bossCtrl.z = 0.15;
+  bossCtrl.rotY = -Math.PI * 0.42;
+
+  if (world3D.bossGroup) {
+    world3D.bossGroup.visible = true;
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
+    world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
+  }
+  if (world3D.friendGroup) {
+    world3D.friendGroup.visible = true;
+    world3D.friendGroup.position.set(hr.x, hr.y, 0);
+    world3D.friendGroup.rotation.set(0, -0.35, 0);
+  }
+  if (world3D.playerGroup) {
+    world3D.playerGroup.visible = true;
+    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.rotation.set(0, player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
+  }
+
+  if (world3D.bossAnim) {
+    const jumpClip = hasAnimClip(world3D.bossAnim, 'Jump') ? 'Jump' : 'Idle';
+    world3D.bossAnim.play(jumpClip, { loop: THREE.LoopOnce, timeScale: 0.95, fade: 0.05, force: true });
+  }
+  if (world3D.friendAnim) {
+    const waveClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Idle';
+    world3D.friendAnim.play(waveClip, { loop: THREE.LoopRepeat, timeScale: 1.35, fade: 0.06, force: true });
+  }
+  if (world3D.playerAnim) {
+    world3D.playerAnim.play('Idle', { force: true });
+  }
+}
+
+/**
+ * 初回オープニング演出を終了し、全3キャラの定位置スナップ・アニメーション復元・台詞クールダウン初期化を行う
+ * @param {boolean} [wasSkipped=false]
+ */
+export function finishIntroCutscene(wasSkipped = false) {
+  const def = introState.stageDef || stageRuntime.stageDef;
+
+  introState.active = false;
+  introState.elapsed = 0;
+  introState.thump1Done = false;
+  introState.thump2Done = false;
+  introState.helpDone = false;
+  introState.playerHopDone = false;
+
+  if (wasSkipped) {
+    gameState.shakeTimer = 0;
+  }
+
+  if (def && def.boss) {
+    const bDef = def.boss;
+    bossCtrl.x = bDef.x;
+    bossCtrl.y = bDef.y;
+    bossCtrl.z = 0;
+    bossCtrl.rotY = (bDef.mode === 'barrel_thrower' || bDef.mode === 'jack_thrower')
+      ? Math.PI * 0.42
+      : 0;
+    if (world3D.bossGroup) {
+      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+      world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
+    }
+    if (world3D.bossAnim) {
+      const bossInitAnim = bDef.mode === 'patrol_boss' || bDef.mode === 'rivet_boss' ? 'Walking' : 'Idle';
+      world3D.bossAnim.play(bossInitAnim, { force: true });
+    }
+  }
+
+  if (def && def.heroine) {
+    const hr = def.heroine;
+    if (world3D.friendGroup) {
+      world3D.friendGroup.position.set(hr.x, hr.y, 0);
+      world3D.friendGroup.rotation.set(0, -0.30, 0);
+    }
+    if (world3D.friendAnim) {
+      const waveClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Idle';
+      world3D.friendAnim.play(waveClip, { loop: THREE.LoopRepeat, timeScale: 1.0, force: true });
+    }
+  }
+
+  if (world3D.playerGroup) {
+    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.rotation.set(0, player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
+  }
+  if (world3D.playerAnim) {
+    world3D.playerAnim.play('Idle', { force: true });
+  }
+
+  // OP 直後にプレイ中台詞が即被りしないようクールダウンを安全初期化
+  ambientQuipState.heroineTimer = 5.5 + Math.random() * 3.0;
+  ambientQuipState.bossTimer = 9.5 + Math.random() * 3.5;
+  ambientQuipState.silenceCooldown = 2.8;
+  ambientQuipState.lastQuipSimTime = safeFinite(gameState.simTimeSec, 0);
+}
+
+/**
+ * 初回オープニング演出をフレーム更新する（INTRO_CUTSCENE_SEC 到達で true を返す）
+ * @param {number} dt 秒
+ * @returns {boolean} 演出完走時 true
+ */
+export function updateIntroCutscene(dt) {
+  const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
+  const def = introState.stageDef || stageRuntime.stageDef;
+  if (!introState.active || !def || !def.boss || !def.heroine) {
+    return true;
+  }
+
+  introState.elapsed += safeDt;
+  const t = introState.elapsed;
+  const bDef = def.boss;
+  const hr = def.heroine;
+
+  // Phase 1 (0.00〜0.55s): ボスが 7F ヒロイン横から 6F 定位置へ豪快に跳び降りる
+  if (t < INTRO_LEAP_DUR_SEC) {
+    const u = clamp(t / INTRO_LEAP_DUR_SEC, 0, 1);
+    bossCtrl.x = introState.bossStartX + (bDef.x - introState.bossStartX) * u;
+    bossCtrl.y = introState.bossStartY + (bDef.y - introState.bossStartY) * u + Math.sin(u * Math.PI) * 1.35;
+    bossCtrl.z = Math.sin(u * Math.PI) * 0.55;
+    bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, -Math.PI * 0.35, 10, safeDt);
+    if (world3D.bossGroup) {
+      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
+      world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
+    }
+  } else {
+    // Phase 2 (0.55s〜): 6F 着地衝撃 → ドラミング威嚇（ROAR!）
+    bossCtrl.x = bDef.x;
+    bossCtrl.y = bDef.y;
+    bossCtrl.z = 0;
+    bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, Math.PI * 0.42, 12, safeDt);
+    if (world3D.bossGroup) {
+      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+      world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
+    }
+
+    if (!introState.thump1Done) {
+      introState.thump1Done = true;
+      gameState.shakeTimer = 0.22;
+      sound.playSmash();
+      spawnParticles(bDef.x, bDef.y + 0.2, 0.15, 0xfbbf24, 14, 5.2);
+      if (world3D.bossAnim) {
+        const punchClip = hasAnimClip(world3D.bossAnim, 'Punch') ? 'Punch' : 'Yes';
+        world3D.bossAnim.play(punchClip, { loop: THREE.LoopOnce, timeScale: 1.35, fade: 0.05, force: true });
+      }
+      enqueueFloatText(bDef.x + 0.95, bDef.y + 0.92, 'ROAR!', 'quiprosel');
+    }
+
+    if (!introState.thump2Done && t >= INTRO_THUMP2_SEC) {
+      introState.thump2Done = true;
+      gameState.shakeTimer = 0.16;
+      sound.playPunch();
+      spawnParticles(bDef.x + 0.25, bDef.y + 0.5, 0.18, 0xf97316, 10, 4.4);
+      if (world3D.bossAnim) {
+        const tauntClip = hasAnimClip(world3D.bossAnim, 'Yes') ? 'Yes' : 'Punch';
+        world3D.bossAnim.play(tauntClip, { loop: THREE.LoopOnce, timeScale: 1.25, fade: 0.06, force: true });
+      }
+    }
+  }
+
+  // Phase 3 (1.30s〜): ヒロインが手を振って HELP! 発声
+  if (!introState.helpDone && t >= INTRO_HELP_SEC) {
+    introState.helpDone = true;
+    const placeLeft = hr.x > 1.2;
+    const hqX = placeLeft ? hr.x - 0.58 : hr.x + 0.58;
+    const hqY = hr.y + 0.08;
+    enqueueFloatText(hqX, hqY, 'HELP!', placeLeft ? 'quippinkr' : 'quippinkl');
+    spawnParticles(hr.x, hr.y + 0.65, 0.12, 0xf472b6, 10, 4.2);
+    if (world3D.friendAnim) {
+      const waveClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Idle';
+      world3D.friendAnim.play(waveClip, { loop: THREE.LoopRepeat, timeScale: 1.45, fade: 0.06, force: true });
+    }
+  }
+
+  // Phase 4 (1.85s〜): 1F プレイヤーが救出へ意気込みアクション
+  if (!introState.playerHopDone && t >= INTRO_PLAYER_HOP_SEC) {
+    introState.playerHopDone = true;
+    if (world3D.playerAnim) {
+      const readyClip = hasAnimClip(world3D.playerAnim, 'ThumbsUp')
+        ? 'ThumbsUp'
+        : (hasAnimClip(world3D.playerAnim, 'Yes') ? 'Yes' : 'Idle');
+      world3D.playerAnim.play(readyClip, { loop: THREE.LoopOnce, timeScale: 1.25, fade: 0.06, force: true });
+    }
+  }
+
+  if (t >= INTRO_CUTSCENE_SEC) {
+    finishIntroCutscene(false);
+    return true;
+  }
+  return false;
+}
+
+/* ============================================================================
+ * 8. 25m / 50m / 75m クリア演出（ボス急襲・ハート割れ・ヒロイン拉致）
+ *    ＆ 100m 崩落後 6F 自動合流・ゲームオーバー余韻アニメーション更新
+ * ========================================================================== */
+
+/**
+ * 25m / 50m / 75m クリア時の 2 段階演出（喜びダンス＆待機ハート → ボス急襲・ハート割れ・拉致）を初期化
+ * @param {object|null} [stageDef]
+ */
+export function initStageClearSequence(stageDef = stageRuntime.stageDef) {
+  ensureLifecycleSync();
+
+  const def = stageDef || stageRuntime.stageDef;
+  const hr = def ? def.heroine : null;
+
+  stageClearState.active = true;
+  stageClearState.elapsed = 0;
+  stageClearState.phase = 'celebrate';
+  stageClearState.climbAnimStarted = false;
+
+  const targetFX = hr ? safeFinite(hr.clearFriendX, hr.x + 0.25) : 0.85;
+  stageClearState.bossTargetX = targetFX + 0.92;
+  stageClearState.bossTargetY = hr ? safeFinite(hr.y, 14.85) : 14.85;
+  stageClearState.bossStartX = clamp(
+    safeFinite(bossCtrl.x, stageClearState.bossTargetX - 3.5),
+    stageClearState.bossTargetX - 4.2,
+    stageClearState.bossTargetX + 3.2
+  );
+  stageClearState.bossStartY = safeFinite(bossCtrl.y, stageClearState.bossTargetY - 2.6);
+
+  if (world3D.bossGroup) {
+    world3D.bossGroup.visible = true;
+    world3D.bossGroup.rotation.z = 0;
+  }
+  if (world3D.bossAnim) {
+    const idleClip = hasAnimClip(world3D.bossAnim, 'Idle') ? 'Idle' : 'Walking';
+    world3D.bossAnim.play(idleClip, { loop: THREE.LoopRepeat, fade: 0.08, force: true });
+  }
+
+  spawnClearHeart(def, true);
+  startGoalGestureSequence();
+  scheduleHeroineGoalQuip(0.10);
+}
 
 /**
  * 100m 杭全抜き完了直後に 6F 自動合流演出ステートと待機モーションを初期化する
@@ -784,14 +1108,13 @@ export function updatePlayerGameOverAnim(dt) {
 }
 
 /**
- * ステージクリア余韻中のヒロイン横並びダンス演出更新
+ * 25m / 50m / 75m ステージクリア演出更新
+ * （0.00〜1.04s 喜びダンス → 1.04〜1.52s ボス急襲着地 → ハートその場割れ＆OH NO! → ヒロイン拉致）
  * @param {number} dt 秒
  */
 export function updatePlayerStageClearAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   ensureLifecycleSync();
-  updateGoalGestureSequence(safeDt);
-  updateHeroineGoalQuip(safeDt);
 
   const stageDef = stageRuntime.stageDef;
   const hr = stageDef ? stageDef.heroine : null;
@@ -799,20 +1122,185 @@ export function updatePlayerStageClearAnim(dt) {
 
   const targetPX = safeFinite(hr.clearPlayerX, hr.x - 0.85);
   const targetFX = safeFinite(hr.clearFriendX, hr.x + 0.25);
+  const midX = (targetPX + targetFX) * 0.5;
 
+  // 旧呼び出し互換ガード：initStageClearSequence 未経由でも安全にステート同期
+  if (!stageClearState.active) {
+    stageClearState.active = true;
+    stageClearState.elapsed = 0;
+    stageClearState.phase = 'celebrate';
+    stageClearState.climbAnimStarted = false;
+    stageClearState.bossTargetX = targetFX + 0.92;
+    stageClearState.bossTargetY = safeFinite(hr.y, 14.85);
+    stageClearState.bossStartX = clamp(
+      safeFinite(bossCtrl.x, stageClearState.bossTargetX - 3.5),
+      stageClearState.bossTargetX - 4.2,
+      stageClearState.bossTargetX + 3.2
+    );
+    stageClearState.bossStartY = safeFinite(bossCtrl.y, stageClearState.bossTargetY - 2.6);
+  }
+
+  stageClearState.elapsed += safeDt;
+  const elapsed = stageClearState.elapsed;
+
+  // プレイヤーは常にバルコニー上で所定位置へ整列
   player.x = expLerp(player.x, targetPX, 7, safeDt);
   player.y = expLerp(player.y, hr.y, 10, safeDt);
-
   world3D.playerGroup.position.set(
     player.x,
     player.y,
     expLerp(world3D.playerGroup.position.z, 0.08, 7, safeDt)
   );
-  world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.15, 8, safeDt);
 
-  world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
-  world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
-  world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.15, 8, safeDt);
+  // --------------------------------------------------------------------------
+  // Phase 1: 喜びダンス（0.00〜1.04秒）
+  // --------------------------------------------------------------------------
+  if (stageClearState.phase === 'celebrate') {
+    updateGoalGestureSequence(safeDt);
+    updateHeroineGoalQuip(safeDt);
+
+    world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.15, 8, safeDt);
+    world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
+    world3D.friendGroup.position.y = expLerp(world3D.friendGroup.position.y, hr.y, 10, safeDt);
+    world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.15, 8, safeDt);
+
+    if (elapsed >= CLEAR_SWOOP_START_SEC) {
+      stageClearState.phase = 'swoop';
+      stageClearState.bossTargetX = targetFX + 0.92;
+      stageClearState.bossTargetY = hr.y;
+      stageClearState.bossStartX = clamp(
+        safeFinite(bossCtrl.x, stageClearState.bossTargetX - 3.5),
+        stageClearState.bossTargetX - 4.2,
+        stageClearState.bossTargetX + 3.2
+      );
+      stageClearState.bossStartY = safeFinite(bossCtrl.y, hr.y - 2.6);
+
+      sound.playJump();
+      if (world3D.bossGroup) {
+        world3D.bossGroup.visible = true;
+        world3D.bossGroup.rotation.z = 0;
+      }
+      if (world3D.bossAnim) {
+        const jumpClip = hasAnimClip(world3D.bossAnim, 'Jump') ? 'Jump' : 'Walking';
+        world3D.bossAnim.play(jumpClip, { loop: THREE.LoopOnce, timeScale: 1.05, fade: 0.05, force: true });
+      }
+    }
+    return;
+  }
+
+  // --------------------------------------------------------------------------
+  // Phase 2: ボス急襲跳躍（1.04〜1.52秒：開始X正規化→ clearFriendX + 0.92 へ着地）
+  // --------------------------------------------------------------------------
+  if (stageClearState.phase === 'swoop') {
+    updateGoalGestureSequence(safeDt);
+    updateHeroineGoalQuip(safeDt);
+
+    const u = clamp((elapsed - CLEAR_SWOOP_START_SEC) / CLEAR_SWOOP_DUR_SEC, 0, 1);
+    const bx = stageClearState.bossStartX + (stageClearState.bossTargetX - stageClearState.bossStartX) * u;
+    const by = stageClearState.bossStartY + (stageClearState.bossTargetY - stageClearState.bossStartY) * u + Math.sin(u * Math.PI) * 1.85;
+    const bz = Math.sin(u * Math.PI) * 0.62 + 0.08 * u;
+
+    bossCtrl.x = bx;
+    bossCtrl.y = by;
+    bossCtrl.z = bz;
+
+    if (world3D.bossGroup) {
+      world3D.bossGroup.position.set(bx, by, bz);
+      const swoopRot = bx < targetFX ? Math.PI * 0.35 : -Math.PI * 0.35;
+      world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, swoopRot, 12, safeDt);
+    }
+
+    world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.28, 8, safeDt);
+    world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
+    world3D.friendGroup.position.y = expLerp(world3D.friendGroup.position.y, hr.y, 10, safeDt);
+    world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+
+    if (u >= 1) {
+      stageClearState.phase = 'abduct';
+      stageClearState.climbAnimStarted = false;
+
+      bossCtrl.x = stageClearState.bossTargetX;
+      bossCtrl.y = stageClearState.bossTargetY;
+      bossCtrl.z = 0.08;
+      if (world3D.bossGroup) {
+        world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
+      }
+
+      // 着地衝撃＆ハートその場割れ＆ひび割れ音＆自機ショック（No＋OH NO!）
+      gameState.shakeTimer = 0.24;
+      sound.playSmash();
+      if (typeof sound.playHeartBreak === 'function') {
+        sound.playHeartBreak();
+      }
+      spawnParticles(bossCtrl.x, bossCtrl.y + 0.22, 0.18, 0xfbbf24, 14, 5.4);
+      spawnParticles(midX, hr.y + 0.85, 0.18, 0xfb7185, 12, 4.6);
+
+      resetGoalGestureSequence();
+      resetHeroineGoalQuip();
+
+      enqueueFloatText(midX, hr.y + 0.35, 'BROKEN', 'brokenheart');
+      enqueueFloatText(targetPX, hr.y + 0.84, 'OH NO!', 'panicquip');
+
+      if (world3D.playerAnim) {
+        const shockClip = hasAnimClip(world3D.playerAnim, 'No') ? 'No' : 'Idle';
+        world3D.playerAnim.play(shockClip, { loop: THREE.LoopRepeat, timeScale: 1.25, fade: 0.06, force: true });
+      }
+      if (world3D.friendAnim) {
+        const panicClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Jump';
+        world3D.friendAnim.play(panicClip, { loop: THREE.LoopRepeat, timeScale: 1.6, fade: 0.05, force: true });
+      }
+      if (world3D.bossAnim) {
+        const grabClip = hasAnimClip(world3D.bossAnim, 'Punch') ? 'Punch' : 'Yes';
+        world3D.bossAnim.play(grabClip, { loop: THREE.LoopOnce, timeScale: 1.45, fade: 0.04, force: true });
+      }
+    }
+    return;
+  }
+
+  // --------------------------------------------------------------------------
+  // Phase 3: ヒロインを前腕へ抱えて上空へ拉致（1.52〜2.85秒）
+  // --------------------------------------------------------------------------
+  world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.42, 10, safeDt);
+
+  if (elapsed < CLEAR_CLIMB_START_SEC) {
+    // 掴み上げ（1.52〜1.74秒）：ヒロインがボスの前腕位置 (bx - 0.32, by + 0.95, 0.28) へ収まる
+    if (world3D.bossGroup) {
+      world3D.bossGroup.position.set(stageClearState.bossTargetX, stageClearState.bossTargetY, 0.08);
+      world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, -0.45, 12, safeDt);
+    }
+    world3D.friendGroup.position.set(
+      expLerp(world3D.friendGroup.position.x, stageClearState.bossTargetX - 0.32, 14, safeDt),
+      expLerp(world3D.friendGroup.position.y, stageClearState.bossTargetY + 0.95, 14, safeDt),
+      expLerp(world3D.friendGroup.position.z, 0.28, 14, safeDt)
+    );
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.32, 12, safeDt);
+    return;
+  }
+
+  if (!stageClearState.climbAnimStarted) {
+    stageClearState.climbAnimStarted = true;
+    sound.playJump();
+    if (world3D.bossAnim) {
+      const climbClip = hasAnimClip(world3D.bossAnim, 'Walking') ? 'Walking' : 'Jump';
+      world3D.bossAnim.play(climbClip, { loop: THREE.LoopRepeat, timeScale: 1.85, fade: 0.06, force: true });
+    }
+  }
+
+  const v = clamp((elapsed - CLEAR_CLIMB_START_SEC) / CLEAR_CLIMB_DUR_SEC, 0, 1);
+  const climbY = stageClearState.bossTargetY + (v * 0.45 + v * v * 0.55) * 4.8;
+  const swayX = Math.sin(v * Math.PI * 5.0) * 0.12;
+
+  bossCtrl.x = stageClearState.bossTargetX + swayX;
+  bossCtrl.y = climbY;
+  bossCtrl.z = 0.08;
+
+  if (world3D.bossGroup) {
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
+    world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, -0.22, 10, safeDt);
+  }
+  world3D.friendGroup.position.set(bossCtrl.x - 0.32, bossCtrl.y + 0.95, 0.28);
+  world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.28, 10, safeDt);
 }
 
 /**
@@ -893,7 +1381,7 @@ export function updatePlayerRivetCollapseAnim(dt) {
       spawnParticles(fxX, fxY, 0.1, 0xf472b6, 18, 5.6);
       spawnParticles(fxX, fxY, 0.1, 0xfacc15, 16, 5.6);
 
-      spawnClearHeart(stageDef);
+      spawnClearHeart(stageDef, false);
       startGoalGestureSequence();
       scheduleHeroineGoalQuip(0.10);
     }

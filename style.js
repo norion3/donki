@@ -1,10 +1,10 @@
 /**
  * style.js
- * @version v1.5 (Quip Hold Styles, Goal Quip & Clear Heart Animations - Pattern B Phase 4)
+ * @version v1.6 (Outer-Anchor Quip Layout, Arcade Per-Char Typography & In-Place Broken Heart Styles - Phase 5)
  * @changes
- *   - プレイ中ボス＆ヒロイン台詞専用クラス .float-text.is-quip（2.2秒ポップ滞在アニメーション rtdkQuipHold・文字強調＆濃縁取り）を追加
- *   - ゴール時ヒロイン台詞専用クラス .float-text.is-goal-quip（1.45秒ポップ滞在アニメーション rtdkGoalQuipHold・クリア余韻内完走対応）を追加
- *   - クリア時自前SVGハート演出用クラス .float-heart（1.65秒ポップ＆ふわふわ浮遊アニメーション rtdkClearHeart）を追加
+ *   - .float-text および全フローティング系キーフレームへ CSS 変数 --tx と transform-origin を導入し、キャラ非重複の外側アンカー（.align-left / .align-right）と極小発声ポインターを追加
+ *   - オリジナル HELP! 風の 1 文字可変装飾（.quip-char / .quip-space・.quip-help クレッシェンド・.quip-boss 擬音強調・.quip-goal 祝福ウェーブ・.is-panic-quip OH NO! シェイク）を追加し、.is-goal-quip の再生尺を 1.15s へ調整
+ *   - クリア時ハート割れ演出用の待機スタイル .float-heart.is-hold と左右 2 片割れ落下スタイル .float-broken-heart（.heart-half-l / .heart-half-r）を開始位置 translate(-50%, -62%) 完全一致で追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -136,6 +136,7 @@ html, body {
 }
 
 .float-text {
+  --tx: -50%;
   position: absolute;
   pointer-events: none;
   font-weight: 900;
@@ -144,9 +145,20 @@ html, body {
   line-height: 1;
   white-space: nowrap;
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.55);
-  transform: translate(-50%, -50%);
+  transform-origin: center center;
+  transform: translate(var(--tx), -50%);
   animation: rtdkFloatUp 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
+}
+
+.float-text.align-left {
+  --tx: 0%;
+  transform-origin: left center;
+}
+
+.float-text.align-right {
+  --tx: -100%;
+  transform-origin: right center;
 }
 
 .float-text.tone-amber   { color: #fcd34d; font-size: 17px; }
@@ -159,7 +171,7 @@ html, body {
 
 .float-text.is-quip {
   font-size: 19px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   text-shadow:
     0 2px 0 rgba(2, 6, 23, 0.96),
     0 -1.5px 0 rgba(2, 6, 23, 0.92),
@@ -169,16 +181,96 @@ html, body {
   animation: rtdkQuipHold 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.float-text.is-quip.align-left {
+  padding-left: 9px;
+}
+
+.float-text.is-quip.align-right {
+  padding-right: 9px;
+}
+
+/* 極小発声ポインター（外側アンカー時のみキャラ方向を控えめに示す） */
+.float-text.is-quip.align-left::before,
+.float-text.is-quip.align-right::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  filter: drop-shadow(0 1px 1px rgba(2, 6, 23, 0.95));
+}
+
+.float-text.is-quip.align-left::before {
+  left: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-right: 6px solid currentColor;
+}
+
+.float-text.is-quip.align-right::before {
+  right: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid currentColor;
+}
+
 .float-text.is-goal-quip {
   font-size: 21px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   text-shadow:
     0 2px 0 rgba(2, 6, 23, 0.96),
     0 -1.5px 0 rgba(2, 6, 23, 0.92),
     1.5px 0 0 rgba(2, 6, 23, 0.92),
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 10px rgba(0, 0, 0, 0.95);
-  animation: rtdkGoalQuipHold 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkGoalQuipHold 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.float-text.is-panic-quip {
+  font-size: 21px;
+  letter-spacing: 0.04em;
+  color: #fde047;
+  text-shadow:
+    0 2px 0 rgba(127, 29, 29, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.95),
+    1.5px 0 0 rgba(2, 6, 23, 0.95),
+    -1.5px 0 0 rgba(2, 6, 23, 0.95),
+    0 3px 10px rgba(0, 0, 0, 0.95);
+  animation: rtdkPanicQuipHold 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 1文字可変アーケードタイポグラフィ（HELP! クレッシェンド／ボス擬音／祝福ウェーブ／空白保証） */
+.quip-char {
+  display: inline-block;
+  line-height: 1;
+  vertical-align: middle;
+  font-size: var(--cf, 1em);
+  transform: translateY(var(--cy, 0px)) rotate(var(--cr, 0deg));
+}
+
+.quip-space {
+  display: inline-block;
+  width: 0.34em;
+  height: 1px;
+}
+
+.float-text.quip-help {
+  color: #fbcfe8;
+}
+
+.float-text.quip-boss {
+  color: #fca5a5;
+  text-shadow:
+    0 2.5px 0 rgba(69, 10, 10, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.94),
+    1.5px 0 0 rgba(2, 6, 23, 0.94),
+    -1.5px 0 0 rgba(2, 6, 23, 0.94),
+    0 4px 10px rgba(0, 0, 0, 0.95);
+}
+
+.float-text.quip-goal .quip-char {
+  animation: rtdkCharWave 0.42s ease-in-out var(--cd, 0s) infinite alternate;
 }
 
 .float-heart {
@@ -186,10 +278,14 @@ html, body {
   pointer-events: none;
   width: 34px;
   height: 34px;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -62%);
   filter: drop-shadow(0 2px 6px rgba(244, 114, 182, 0.72)) drop-shadow(0 0 2px rgba(2, 6, 23, 0.95));
   animation: rtdkClearHeart 1.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
+}
+
+.float-heart.is-hold {
+  animation: rtdkClearHeartHold 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .float-heart svg {
@@ -198,26 +294,73 @@ html, body {
   display: block;
 }
 
+/* 25m / 50m / 75m クリア時ボス急襲によるその場ハート割れ（左右2片落下） */
+.float-broken-heart {
+  position: absolute;
+  pointer-events: none;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -62%);
+  filter: drop-shadow(0 2px 6px rgba(251, 113, 133, 0.72)) drop-shadow(0 0 2px rgba(2, 6, 23, 0.95));
+  animation: rtdkBrokenHeartRoot 1.15s ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.float-broken-heart .heart-half-l,
+.float-broken-heart .heart-half-r {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  will-change: transform, opacity;
+}
+
+.float-broken-heart .heart-half-l {
+  transform-origin: 45% 60%;
+  animation: rtdkHeartSplitLeft 1.15s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.float-broken-heart .heart-half-r {
+  transform-origin: 55% 60%;
+  animation: rtdkHeartSplitRight 1.15s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
 @keyframes rtdkFloatUp {
-  0%   { opacity: 0; transform: translate(-50%, -25%) scale(0.65); }
-  18%  { opacity: 1; transform: translate(-50%, -62%) scale(1.12); }
-  100% { opacity: 0; transform: translate(-50%, -165%) scale(0.96); }
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -25%) scale(0.65); }
+  18%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -165%) scale(0.96); }
 }
 
 @keyframes rtdkQuipHold {
-  0%   { opacity: 0; transform: translate(-50%, -28%) scale(0.62); }
-  9%   { opacity: 1; transform: translate(-50%, -62%) scale(1.12); }
-  14%  { opacity: 1; transform: translate(-50%, -58%) scale(1.0); }
-  84%  { opacity: 1; transform: translate(-50%, -66%) scale(1.0); }
-  100% { opacity: 0; transform: translate(-50%, -88%) scale(0.95); }
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -28%) scale(0.62); }
+  9%   { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
+  14%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
+  84%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -88%) scale(0.95); }
 }
 
 @keyframes rtdkGoalQuipHold {
-  0%   { opacity: 0; transform: translate(-50%, -24%) scale(0.60); }
-  12%  { opacity: 1; transform: translate(-50%, -62%) scale(1.14); }
-  20%  { opacity: 1; transform: translate(-50%, -58%) scale(1.0); }
-  80%  { opacity: 1; transform: translate(-50%, -66%) scale(1.0); }
-  100% { opacity: 0; transform: translate(-50%, -88%) scale(0.95); }
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -24%) scale(0.60); }
+  14%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.14); }
+  24%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
+  78%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -84%) scale(0.95); }
+}
+
+@keyframes rtdkPanicQuipHold {
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -32%) scale(0.64); }
+  10%  { opacity: 1; transform: translate(calc(var(--tx, -50%) - 4px), -62%) scale(1.16); }
+  18%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 4px), -58%) scale(1.06); }
+  26%  { opacity: 1; transform: translate(calc(var(--tx, -50%) - 3px), -60%) scale(1.02); }
+  34%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 2px), -60%) scale(1.0); }
+  80%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -84%) scale(0.94); }
+}
+
+@keyframes rtdkCharWave {
+  0%   { transform: translateY(var(--cy, 0px)) rotate(var(--cr, 0deg)); }
+  100% { transform: translateY(calc(var(--cy, 0px) - 3px)) rotate(var(--cr, 0deg)); }
 }
 
 @keyframes rtdkClearHeart {
@@ -228,6 +371,35 @@ html, body {
   72%  { opacity: 1; transform: translate(-50%, -68%) scale(1.0); }
   84%  { opacity: 1; transform: translate(-50%, -82%) scale(1.04); }
   100% { opacity: 0; transform: translate(-50%, -106%) scale(0.90); }
+}
+
+@keyframes rtdkClearHeartHold {
+  0%   { opacity: 0; transform: translate(-50%, -20%) scale(0.35); }
+  58%  { opacity: 1; transform: translate(-50%, -62%) scale(1.20); }
+  100% { opacity: 1; transform: translate(-50%, -62%) scale(1.0); }
+}
+
+@keyframes rtdkBrokenHeartRoot {
+  0%   { opacity: 1; transform: translate(-50%, -62%) scale(1.0); }
+  10%  { opacity: 1; transform: translate(-50%, -62%) scale(1.10); }
+  76%  { opacity: 1; transform: translate(-50%, -62%) scale(1.0); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(0.95); }
+}
+
+@keyframes rtdkHeartSplitLeft {
+  0%   { opacity: 1; transform: translate(0px, 0px) rotate(0deg); }
+  14%  { opacity: 1; transform: translate(-4px, -3px) rotate(-10deg); }
+  36%  { opacity: 1; transform: translate(-11px, 4px) rotate(-22deg); }
+  78%  { opacity: 0.92; transform: translate(-18px, 34px) rotate(-42deg); }
+  100% { opacity: 0; transform: translate(-22px, 52px) rotate(-54deg); }
+}
+
+@keyframes rtdkHeartSplitRight {
+  0%   { opacity: 1; transform: translate(0px, 0px) rotate(0deg); }
+  14%  { opacity: 1; transform: translate(4px, -3px) rotate(10deg); }
+  36%  { opacity: 1; transform: translate(11px, 4px) rotate(22deg); }
+  78%  { opacity: 0.92; transform: translate(18px, 34px) rotate(42deg); }
+  100% { opacity: 0; transform: translate(22px, 52px) rotate(54deg); }
 }
 
 /* --------------------------------------------------------------------------

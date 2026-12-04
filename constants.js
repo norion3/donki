@@ -1,11 +1,9 @@
 /**
  * constants.js
- * @version v1.8 (Hyper Power 5.5s, 75m Jack Interval Relaxation, Rivet Delay 0.48s & Short-Hop Gravity 24.0 - Phase 1)
+ * @version v1.9 (Arcade Clear Abduction Afterglow 2850ms & Opening Cutscene Duration - Phase 1)
  * @changes
- *   - ハイパー電池の無敵持続時間（POWER_UP_DURATION）を 10.0 → 5.5 秒、残り時間切れ際予告閾値（POWER_UP_WARN_SEC）を 2.0 → 1.5 秒へ短縮
- *   - 短押しショートホップ重力（PLAYER_GRAVITY_SHORT_HOP）を 30.0 → 24.0 へ緩和（25m 上り坂での軽タップ跳び越え＆空中電池取得性を改善）
- *   - 100m 杭抜き時の床穴開放遅延（RIVET_HOLE_DELAY_SEC）を 0.35 → 0.48 秒へ延長（低速通過時の自爆落下を防止）
- *   - LOOP_DIFFICULTY（1〜5周目）の 75m ジャッキ発射間隔（jackInterval）を動画準拠で緩和（L1: 3.10 / L2: 2.70 / L3: 2.35 / L4: 2.05 / L5: 1.80）
+ *   - 25m / 50m / 75m ステージクリア時の喜びダンス〜ボス急襲・ハート割れ・ヒロイン拉致演出に合わせて AFTERGLOW_CLEAR_MS を 1900 から 2850 へ更新
+ *   - 初回起動オープニング演出の長さ定数 INTRO_CUTSCENE_SEC（2.55 秒）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -121,11 +119,14 @@ export const FLOATING_BATTERY_BOB_AMP = 0.08;
 /** ゲームオーバー確定後、ダウン演出を見せてリザルトを出すまでの余韻時間（ms） */
 export const AFTERGLOW_GAMEOVER_MS = 2200;
 
-/** 通常ステージクリア後のダンス演出時間（ms） */
-export const AFTERGLOW_CLEAR_MS = 1900;
+/** 通常ステージクリア後の喜びダンス〜ボス急襲・ハート割れ・ヒロイン拉致演出時間（ms） */
+export const AFTERGLOW_CLEAR_MS = 2850;
 
 /** 100m 杭8本抜き後のボス大墜落〜6F自動合流〜周回クリア演出時間（ms） */
 export const AFTERGLOW_RIVET_COLLAPSE_MS = 4150;
+
+/** 初回起動時オープニング演出（ボス挑発＆ヒロイン助け求め）の長さ（秒） */
+export const INTRO_CUTSCENE_SEC = 2.55;
 
 /** 100m 杭抜き時にボルト消失から床穴開放までの遅延崩落時間（秒） */
 export const RIVET_HOLE_DELAY_SEC = 0.48;

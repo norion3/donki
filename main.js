@@ -1,10 +1,10 @@
 /**
  * main.js
- * @version v1.5 (8bit BGM Sync, 12.0ms Render Throttle for 120Hz Power Saving & 350ms Tap Debounce - Pattern B Phase 10)
+ * @version v1.6 (First-Launch Opening Cutscene Integration, Safe Tap-Skip & Zero BGM Leak - Phase 10)
  * @changes
- *   - constants.js から POWER_UP_WARN_SEC をインポートし、mainLoop()・サウンドトグル・デバッグパネル一時停止・WebGL コンテキストロストへ sound.syncBgm() / sound.pauseBgm() を結線
- *   - 12.0ms 描画専用アキュムレータ（renderAccumMs）を導入し、固定物理ステップとヒットストップ実時間減算を毎 rAF で維持しつつ 120Hz ProMotion 端末の描画を 60fps 上限へ制御して GPU 負荷・発熱を半減
- *   - 音量（btnSound）・リスタート（btnQuickReset）・デバッグ開閉（btnDebug / btnDebugClose）ボタンの bindSafeTap デバウンスを 350ms へ統一
+ *   - presentation.js から initIntroCutscene / updateIntroCutscene / finishIntroCutscene / getIntroElapsedSec をインポートし、初回起動 ST 1-1 限定のオープニング演出（gameState.phase = 'intro'）を統合
+ *   - startNewGame(startPlaying, playIntro) にて buildActiveStageScene() 実行前に gameState.phase = 'intro' を設定することで、OP 開始時の BGM 瞬間漏れとリスタートボタン瞬きをゼロ化
+ *   - OP 中（0.45 秒以降）の画面タップによるスキップ（音量ボタン・ユーティリティ・デバッグ UI は除外・#app-root キャプチャで子要素誤爆遮断）および WebGL コンテキスト復帰時の安全な playing 移行（finishIntroCutscene / clearFloatTexts / resetInputState / syncCurrentBgm）を追加
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -57,6 +57,13 @@ import {
 } from './physics.js?v=1';
 
 import {
+  initIntroCutscene,
+  updateIntroCutscene,
+  finishIntroCutscene,
+  getIntroElapsedSec
+} from './presentation.js?v=1';
+
+import {
   registerPlayerCallbacks,
   updatePlayer,
   updatePlayerGameOverAnim,
@@ -103,11 +110,15 @@ import {
 
 let isAppBooted = false;
 let isModelReady = false;
+let hasPlayedOpeningIntro = false;
 let animFrameId = null;
 let lastFrameWallMs = 0;
 let idleVisualSec = 0;
 let isGameOverModalShown = false;
 let orientationTimerId = null;
+
+/** 初回オープニング演出の誤タップスキップ防止最小経過時間（秒） */
+const INTRO_SKIP_MIN_SEC = 0.45;
 
 /** 120Hz ProMotion 端末向け 60fps 上限描画アキュムレータ（60Hz ジッタ誤スキップ回避の 12.0ms 閾値） */
 const RENDER_MIN_INTERVAL_MS = 12.0;
@@ -158,6 +169,72 @@ function syncCurrentBgm() {
       isPowerWarn: isPower && gameState.powerTimer <= POWER_UP_WARN_SEC
     });
   }
+}
+
+/**
+ * 初回オープニング演出（intro）を完了または安全スキップし、playing ＆ BGM へ移行
+ * @param {boolean} wasSkipped スキップまたはコンテキスト復帰による強制終了の場合 true
+ */
+function completeIntroToPlaying(wasSkipped = false) {
+  if (gameState.phase !== 'intro') return;
+
+  if (wasSkipped) {
+    finishIntroCutscene(true);
+    clearFloatTexts();
+  }
+
+  gameState.phase = 'playing';
+  gameState.isWaitingStart = false;
+  gameState.hudDirty = true;
+
+  resetInputState();
+  resetPhysicsAccumulator();
+  renderAccumMs = RENDER_MIN_INTERVAL_MS;
+  lastFrameWallMs = getNowMs();
+  updateHUD(true);
+  syncCurrentBgm();
+}
+
+/**
+ * OP 再生中のタップスキップ（0.45 秒以降・音量＆デバッグ UI 除外・子要素初手誤爆遮断）を登録
+ */
+function bindIntroSkipListeners() {
+  const root = uiRefs.appRoot;
+  if (!root) return;
+
+  const isExcludedSkipTarget = (target) => {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(
+      target.closest('[data-audio-toggle="true"], #btn-sound, #utility-dock, #btn-debug, #debug-panel')
+    );
+  };
+
+  const handleIntroPointerSkip = (e) => {
+    if (gameState.phase !== 'intro') return;
+    if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) return;
+    if (isExcludedSkipTarget(e.target)) return;
+    if (getIntroElapsedSec() < INTRO_SKIP_MIN_SEC) return;
+
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+    completeIntroToPlaying(true);
+  };
+
+  // window キャプチャ（audio.js の復帰リカバリ）より後、子操作ボタンより前で捕捉し初手誤爆を物理遮断
+  root.addEventListener('touchstart', handleIntroPointerSkip, { capture: true, passive: false });
+  root.addEventListener('mousedown', handleIntroPointerSkip, { capture: true });
+
+  window.addEventListener('keydown', (e) => {
+    if (gameState.phase !== 'intro') return;
+    if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) return;
+    if (getIntroElapsedSec() < INTRO_SKIP_MIN_SEC) return;
+
+    const code = e.code;
+    if (code === 'Space' || code === 'Enter' || code === 'Escape') {
+      if (e.cancelable) e.preventDefault();
+      completeIntroToPlaying(true);
+    }
+  });
 }
 
 /* ============================================================================
@@ -223,7 +300,7 @@ function handleQuickResetTap() {
   }
 
   clearResetConfirm();
-  startNewGame(true);
+  startNewGame(true, false);
 }
 
 /**
@@ -242,6 +319,11 @@ function buildActiveStageScene() {
   buildStageWorld(stageDef);
   populateStageEntities(stageDef, diff.fireballSpeedMul);
   syncInitialCharacterTransforms(stageDef);
+
+  if (gameState.phase === 'intro') {
+    initIntroCutscene(stageDef);
+  }
+
   updateLayout();
   snapCameraToStage();
   updateShadowCameraFollow();
@@ -251,16 +333,25 @@ function buildActiveStageScene() {
 }
 
 /**
- * 新規ラン（1周目 25m・スコア 0・HP 満タン）を開始または待機背景を構築
- * @param {boolean} startPlaying true で即時プレイ開始、false でロード待機状態
+ * 新規ラン（1周目 ST 1-1・スコア 0・HP 満タン）を開始または待機背景を構築
+ * @param {boolean} startPlaying true で即時プレイ開始（または初回 OP 再生）、false でロード待機状態
+ * @param {boolean} [playIntro=false] true かつ初回のみオープニング演出を再生
  */
-function startNewGame(startPlaying = true) {
+function startNewGame(startPlaying = true, playIntro = false) {
   clearResetConfirm();
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
     closeDebugPanel();
   }
   isGameOverModalShown = false;
   initNewRunState(startPlaying);
+
+  // buildActiveStageScene() 前に intro へ設定し、BGM 瞬間漏れ・リスタートボタン瞬きをゼロ化
+  if (startPlaying && playIntro && !hasPlayedOpeningIntro) {
+    hasPlayedOpeningIntro = true;
+    gameState.phase = 'intro';
+    gameState.isWaitingStart = false;
+    gameState.hudDirty = true;
+  }
 
   if (startPlaying) {
     hideModal(false);
@@ -277,7 +368,7 @@ function startNewGame(startPlaying = true) {
 }
 
 /**
- * 次ステージまたは次周回 25m へシームレスに遷移
+ * 次ステージまたは次周回 ST N-1 へシームレスに遷移
  * @param {number} nextStageIndex 0..3
  * @param {number} nextLoop 1..N
  */
@@ -338,6 +429,10 @@ function jumpToDebugStage(stageIndex, loopNum) {
 
   const safeStage = clamp(Math.floor(safeFinite(stageIndex, 0)), 0, STAGE_META.length - 1);
   const safeLevel = clamp(Math.floor(safeFinite(loopNum, 1)), 1, 5);
+
+  if (gameState.phase === 'intro') {
+    finishIntroCutscene(true);
+  }
 
   clearResetConfirm();
   closeDebugPanel();
@@ -530,6 +625,17 @@ function mainLoop(nowMs) {
     updateParticles(visDt);
     updateCharacterAnimations(visDt);
     updateCamera(visDt);
+  } else if (gameState.phase === 'intro') {
+    idleVisualSec += visDt;
+    const introDone = updateIntroCutscene(visDt);
+    updateStageVisuals(visDt, idleVisualSec);
+    updateParticles(visDt);
+    updateCharacterAnimations(visDt);
+    updateCamera(visDt);
+
+    if (introDone) {
+      completeIntroToPlaying(false);
+    }
   } else if (gameState.isWaitingStart || gameState.phase === 'title' || gameState.phase === 'loading') {
     // 開始待機状態の進行停止原則（第3章 3.4）：物理・入力・タイマー停止、背景アイドルのみ描画
     idleVisualSec += visDt;
@@ -671,7 +777,7 @@ function bindLayoutListeners() {
  * ========================================================================== */
 
 /**
- * アプリ全体を同期初期化し、GLTF ロード完了直後に 25m プレイを即時開始する
+ * アプリ全体を同期初期化し、GLTF ロード完了直後に初回 OP 演出を経て ST 1-1 を開始する
  */
 function bootApplication() {
   if (isAppBooted) return;
@@ -703,18 +809,28 @@ function bootApplication() {
       resetPhysicsAccumulator();
       renderAccumMs = RENDER_MIN_INTERVAL_MS;
       handleLayoutResize();
+      if (gameState.phase === 'intro') {
+        finishIntroCutscene(true);
+        clearFloatTexts();
+        gameState.phase = 'playing';
+        gameState.isWaitingStart = false;
+        gameState.hudDirty = true;
+        resetInputState();
+      }
       if (stageRuntime.stageDef) {
         rebuildStageAfterContextRestore(stageRuntime.stageDef);
       }
       snapCameraToStage();
       updateShadowCameraFollow();
+      updateHUD(true);
       syncCurrentBgm();
       startMainLoop();
     }
   });
 
-  // 4) 入力・iOS ジェスチャーマスク・Web Audio 5経路自動復旧バインド
+  // 4) 入力・OPスキップ・iOS ジェスチャーマスク・Web Audio 5経路自動復旧バインド
   initInput();
+  bindIntroSkipListeners();
   sound.bindRecovery();
   syncSoundButtonUI(sound.isEnabled());
 
@@ -744,7 +860,7 @@ function bootApplication() {
   );
 
   bindSafeTap(uiRefs.btnStart, () => {
-    startNewGame(true);
+    startNewGame(true, false);
   });
 
   // デバッグ UI イベント接続（ENABLE_DEBUG_TOOLS === true の場合のみ実行）
@@ -754,14 +870,14 @@ function bootApplication() {
   bindLayoutListeners();
 
   // 8) ロード完了まで進行停止状態で 25m ステージを先行構築し、Layer 1 スピナーを維持したままループ開始
-  initNewRunState(false);
+  initNewRunState(false, false);
   buildActiveStageScene();
   startMainLoop();
 
-  // 9) 3D ロボットモデル（GLTF）を非同期ロードし、完了直後に安全順序でいきなりスタート
+  // 9) 3D ロボットモデル（GLTF）を非同期ロードし、完了直後に初回 OP 付きで ST 1-1 を開始
   loadRobotCharacters(() => {
     isModelReady = true;
-    startNewGame(true);
+    startNewGame(true, true);
     handleLayoutResize();
     snapCameraToStage();
     renderScene();
