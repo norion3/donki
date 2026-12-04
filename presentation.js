@@ -1,10 +1,10 @@
 /**
  * presentation.js
- * @version v1.3 (Extended 3.75s Intro, 4.45s Dual-Escape-Ladder Clear Abduction & sessionId Lifecycle Unification - Phase 10)
+ * @version v1.4 (Heroine Struggle Carry Animation & Left-Side Diagonal Hold De-Overlap - Phase 1)
  * @changes
- *   - 初回 ST 1-1 オープニング演出を 3.75 秒へ拡張（0.00〜0.55s 登場のタメ → 0.55〜1.20s 豪快な跳躍 → 1.20s playBossStomp()＋ROAR! → 1.75s 2回目威嚇 → 2.20s HELP! → 2.85s 自機 ThumbsUp → 0.90s 開始余韻）
- *   - 25m / 50m / 75m ステージクリア演出を 4.45 秒へ拡張（0.00〜1.65s 喜びダンス余韻 → 1.65〜2.25s 2本脱出ハシゴ前へのボス急襲 → 2.25〜2.85s playBossStomp()・ハート割れ・掴み＆奥 z = -0.18 背中向き体勢転換 → 2.85〜4.05s 巨体用2本脱出ハシゴ登り＋playBossClimb() 4拍 → 4.05〜4.45s 見送り余韻）
- *   - ensureLifecycleSync() のステージ切替・リトライ検知を gameState.sessionId 基準へ一本化し、ステージ開始直後の即リトライ／デバッグワープ時のステート残留を完全防止
+ *   - 25m / 50m / 75m ステージクリア時の捕獲直後ヒロインモーションを Wave から Running（timeScale: 2.35・フォールバック No → Idle）へ変更し、手足をバタバタ暴れて抵抗する演出へ刷新
+ *   - Phase 3〜4 のヒロイン位置・姿勢をボスの左脇・斜め抱え（fx = bx - 0.42, fy = by + 1.16, fz = bz + 0.56, rotX = 0, rotY = +0.16, rotZ = +1.18 ± 0.08・Z 先行補間 rate: 18）へ変更し、掴み上げ〜体勢転換〜2本脱出ハシゴ登りの全フレームで 3D めり込みと 2D シルエット重なりを解消
+ *   - initStageClearSequence()・Phase 1/2・updatePlayerRivetCollapseAnim() にて friendGroup.rotation.x / z = 0 の確実リセットを追加し、次面・リトライ・100m への傾き残留を防止
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -164,6 +164,15 @@ const CLEAR_CLIMB_DUR_SEC = 1.20;
 const CLEAR_CLIMB_END_SEC = CLEAR_CLIMB_START_SEC + CLEAR_CLIMB_DUR_SEC; // 4.05s
 const CLEAR_CLIMB_SOUND_INTERVAL_SEC = 0.30;
 const CLEAR_LADDER_BOSS_Z = -0.18;
+
+/** 拉致時のヒロイン左脇・斜め抱えオフセット＆抵抗ジタバタ姿勢定数（3D非重複・2Dシルエット分離） */
+const CLEAR_CARRY_OFFSET_X = -0.42;
+const CLEAR_CARRY_OFFSET_Y = 1.16;
+const CLEAR_CARRY_OFFSET_Z = 0.56;
+const CLEAR_CARRY_ROT_Y = 0.16;
+const CLEAR_CARRY_ROT_Z = 1.18;
+const CLEAR_CARRY_WIGGLE_AMP = 0.08;
+const CLEAR_CARRY_WIGGLE_FREQ = 22.0;
 
 /** 100m 崩落後の 6F 自動合流演出タイムライン定数（秒） */
 const RIVET_REUNION_START_SEC = 1.65;
@@ -1032,6 +1041,10 @@ export function initStageClearSequence(stageDef = stageRuntime.stageDef) {
     world3D.bossGroup.visible = true;
     world3D.bossGroup.rotation.z = 0;
   }
+  if (world3D.friendGroup) {
+    world3D.friendGroup.rotation.x = 0;
+    world3D.friendGroup.rotation.z = 0;
+  }
   if (world3D.bossAnim) {
     const idleClip = hasAnimClip(world3D.bossAnim, 'Idle') ? 'Idle' : 'Walking';
     world3D.bossAnim.play(idleClip, { loop: THREE.LoopRepeat, fade: 0.08, force: true });
@@ -1153,7 +1166,7 @@ export function updatePlayerGameOverAnim(dt) {
 
 /**
  * 25m / 50m / 75m ステージクリア演出更新（計 4.45 秒）
- * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆掴み・2本ハシゴ体勢転換 → 2.85〜4.05s 2本ハシゴ登り → 4.05〜4.45s 見送り余韻）
+ * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆左脇斜め抱え・2本ハシゴ体勢転換 → 2.85〜4.05s 2本ハシゴ登り → 4.05〜4.45s 見送り余韻）
  * @param {number} dt 秒
  */
 export function updatePlayerStageClearAnim(dt) {
@@ -1210,7 +1223,9 @@ export function updatePlayerStageClearAnim(dt) {
     world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
     world3D.friendGroup.position.y = expLerp(world3D.friendGroup.position.y, hr.y, 10, safeDt);
     world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+    world3D.friendGroup.rotation.x = 0;
     world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.15, 8, safeDt);
+    world3D.friendGroup.rotation.z = 0;
 
     if (elapsed >= CLEAR_SWOOP_START_SEC) {
       stageClearState.phase = 'swoop';
@@ -1262,6 +1277,8 @@ export function updatePlayerStageClearAnim(dt) {
     world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
     world3D.friendGroup.position.y = expLerp(world3D.friendGroup.position.y, hr.y, 10, safeDt);
     world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+    world3D.friendGroup.rotation.x = 0;
+    world3D.friendGroup.rotation.z = 0;
 
     if (u >= 1) {
       stageClearState.phase = 'abduct';
@@ -1301,8 +1318,11 @@ export function updatePlayerStageClearAnim(dt) {
         world3D.playerAnim.play(shockClip, { loop: THREE.LoopRepeat, timeScale: 1.25, fade: 0.06, force: true });
       }
       if (world3D.friendAnim) {
-        const panicClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Jump';
-        world3D.friendAnim.play(panicClip, { loop: THREE.LoopRepeat, timeScale: 1.6, fade: 0.05, force: true });
+        // 捕獲直後から手足を高速でバタバタさせて抵抗（Wave 完全廃止）
+        const struggleClip = hasAnimClip(world3D.friendAnim, 'Running')
+          ? 'Running'
+          : (hasAnimClip(world3D.friendAnim, 'No') ? 'No' : 'Idle');
+        world3D.friendAnim.play(struggleClip, { loop: THREE.LoopRepeat, timeScale: 2.35, fade: 0.05, force: true });
       }
       if (world3D.bossAnim) {
         const grabClip = hasAnimClip(world3D.bossAnim, 'Punch') ? 'Punch' : 'Yes';
@@ -1313,15 +1333,16 @@ export function updatePlayerStageClearAnim(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // Phase 3: 掴みタメ＆2本脱出ハシゴ体勢転換（2.25〜2.85秒）
+  // Phase 3: 掴みタメ＆左脇・斜め抱え＆2本脱出ハシゴ体勢転換（2.25〜2.85秒）
   // --------------------------------------------------------------------------
   world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.42, 10, safeDt);
+
+  const wiggleZ = Math.sin(elapsed * CLEAR_CARRY_WIGGLE_FREQ) * CLEAR_CARRY_WIGGLE_AMP;
 
   if (elapsed < CLEAR_CLIMB_START_SEC) {
     const isTurningToLadder = elapsed >= CLEAR_TURN_START_SEC;
     const targetBossZ = isTurningToLadder ? CLEAR_LADDER_BOSS_Z : 0.08;
     const targetBossRotY = isTurningToLadder ? Math.PI : -0.45;
-    const targetFriendZ = isTurningToLadder ? 0.06 : 0.24;
 
     bossCtrl.x = stageClearState.bossTargetX;
     bossCtrl.y = stageClearState.bossTargetY;
@@ -1331,12 +1352,16 @@ export function updatePlayerStageClearAnim(dt) {
       world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
       world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, targetBossRotY, 11, safeDt);
     }
+
+    // Z 軸を先行補間（rate: 18）してボスの手前外側から持ち上げ、全フレームでめり込みゼロを保証
     world3D.friendGroup.position.set(
-      expLerp(world3D.friendGroup.position.x, stageClearState.bossTargetX - 0.36, 13, safeDt),
-      expLerp(world3D.friendGroup.position.y, stageClearState.bossTargetY + 0.94, 13, safeDt),
-      expLerp(world3D.friendGroup.position.z, targetFriendZ, 12, safeDt)
+      expLerp(world3D.friendGroup.position.x, bossCtrl.x + CLEAR_CARRY_OFFSET_X, 10, safeDt),
+      expLerp(world3D.friendGroup.position.y, bossCtrl.y + CLEAR_CARRY_OFFSET_Y, 12, safeDt),
+      expLerp(world3D.friendGroup.position.z, bossCtrl.z + CLEAR_CARRY_OFFSET_Z, 18, safeDt)
     );
-    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.24, 10, safeDt);
+    world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, 0, 14, safeDt);
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y, 12, safeDt);
+    world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 12, safeDt);
     return;
   }
 
@@ -1378,8 +1403,16 @@ export function updatePlayerStageClearAnim(dt) {
       world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
       world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, Math.PI, 14, safeDt);
     }
-    world3D.friendGroup.position.set(bossCtrl.x - 0.36, bossCtrl.y + 0.94, 0.06);
-    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.22, 10, safeDt);
+
+    // 左脇・斜め抱え姿勢でボスと一緒に上昇（3D めり込み 0.00u・2D シルエット完全分離）
+    world3D.friendGroup.position.set(
+      bossCtrl.x + CLEAR_CARRY_OFFSET_X,
+      bossCtrl.y + CLEAR_CARRY_OFFSET_Y,
+      bossCtrl.z + CLEAR_CARRY_OFFSET_Z
+    );
+    world3D.friendGroup.rotation.x = 0;
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y, 12, safeDt);
+    world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 14, safeDt);
     return;
   }
 
@@ -1498,5 +1531,7 @@ export function updatePlayerRivetCollapseAnim(dt) {
 
   world3D.friendGroup.position.x = expLerp(world3D.friendGroup.position.x, targetFX, 7, safeDt);
   world3D.friendGroup.position.z = expLerp(world3D.friendGroup.position.z, 0.08, 7, safeDt);
+  world3D.friendGroup.rotation.x = 0;
   world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, -0.15, 8, safeDt);
+  world3D.friendGroup.rotation.z = 0;
 }
