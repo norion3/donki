@@ -1,10 +1,10 @@
 /**
  * presentation.js
- * @version v1.4 (Heroine Struggle Carry Animation & Left-Side Diagonal Hold De-Overlap - Phase 1)
+ * @version v1.5 (Sitting Carry Pose, Centroid-Compensated Left-Side Hold & 3-Axis Struggle Wiggle - Phase 1)
  * @changes
- *   - 25m / 50m / 75m ステージクリア時の捕獲直後ヒロインモーションを Wave から Running（timeScale: 2.35・フォールバック No → Idle）へ変更し、手足をバタバタ暴れて抵抗する演出へ刷新
- *   - Phase 3〜4 のヒロイン位置・姿勢をボスの左脇・斜め抱え（fx = bx - 0.42, fy = by + 1.16, fz = bz + 0.56, rotX = 0, rotY = +0.16, rotZ = +1.18 ± 0.08・Z 先行補間 rate: 18）へ変更し、掴み上げ〜体勢転換〜2本脱出ハシゴ登りの全フレームで 3D めり込みと 2D シルエット重なりを解消
- *   - initStageClearSequence()・Phase 1/2・updatePlayerRivetCollapseAnim() にて friendGroup.rotation.x / z = 0 の確実リセットを追加し、次面・リトライ・100m への傾き残留を防止
+ *   - 25m / 50m / 75m ステージクリア時の捕獲瞬間（2.25s）のヒロインモーションを Running から Sitting（LoopOnce, timeScale: 1.35, fade: 0.08・フォールバック Idle）へ変更し、両膝を折り腕をすくめた抱えられ専用ポーズへ刷新
+ *   - Sitting の重心ズレを逆補正した左脇抱えオフセット（Sitting 適用時 (-0.49, +1.22, +0.70)／フォールバック時 (-0.42, +1.16, +0.56)）と傾き rotZ = +1.05 rad へ更新
+ *   - 捕獲時の放物線リフトアーク（+0.18u, 0.35s）、wiggleRamp（0.18s）付き 3 軸イヤイヤ抵抗揺れ（rotY ±0.22 / rotZ ±0.09 / rotX ±0.07・1.8〜2.4Hz）、ハシゴ 4 拍連動バウンド（+0.045u）、および Phase 4 の全軸 expLerp 連続追従を実装
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -158,21 +158,34 @@ const AMBIENT_QUIP_COOLDOWN_SEC = 3.8;
 /** 25m / 50m / 75m クリア時ボス急襲・ハート割れ・2本脱出ハシゴ拉致・見送り余韻タイムライン定数（秒） */
 const CLEAR_SWOOP_START_SEC = 1.65;
 const CLEAR_SWOOP_DUR_SEC = 0.60;
+const CLEAR_ABDUCT_START_SEC = CLEAR_SWOOP_START_SEC + CLEAR_SWOOP_DUR_SEC; // 2.25s
+const CLEAR_LIFT_ARC_DUR_SEC = 0.35;
+const CLEAR_LIFT_ARC_HEIGHT = 0.18;
+const CLEAR_WIGGLE_START_SEC = 2.42;
+const CLEAR_WIGGLE_RAMP_SEC = 0.18;
 const CLEAR_TURN_START_SEC = 2.50;
 const CLEAR_CLIMB_START_SEC = 2.85;
 const CLEAR_CLIMB_DUR_SEC = 1.20;
 const CLEAR_CLIMB_END_SEC = CLEAR_CLIMB_START_SEC + CLEAR_CLIMB_DUR_SEC; // 4.05s
 const CLEAR_CLIMB_SOUND_INTERVAL_SEC = 0.30;
+const CLEAR_CLIMB_BOUNCE_AMP = 0.045;
 const CLEAR_LADDER_BOSS_Z = -0.18;
 
-/** 拉致時のヒロイン左脇・斜め抱えオフセット＆抵抗ジタバタ姿勢定数（3D非重複・2Dシルエット分離） */
-const CLEAR_CARRY_OFFSET_X = -0.42;
-const CLEAR_CARRY_OFFSET_Y = 1.16;
-const CLEAR_CARRY_OFFSET_Z = 0.56;
+/** 拉致時のヒロイン左脇・Sitting 抱えられ姿勢オフセット＆3軸イヤイヤ抵抗揺れ定数（重心逆補正・3D非重複） */
+const CLEAR_CARRY_OFFSET_X = -0.49;
+const CLEAR_CARRY_OFFSET_Y = 1.22;
+const CLEAR_CARRY_OFFSET_Z = 0.70;
+const CLEAR_CARRY_FALLBACK_OFFSET_X = -0.42;
+const CLEAR_CARRY_FALLBACK_OFFSET_Y = 1.16;
+const CLEAR_CARRY_FALLBACK_OFFSET_Z = 0.56;
 const CLEAR_CARRY_ROT_Y = 0.16;
-const CLEAR_CARRY_ROT_Z = 1.18;
-const CLEAR_CARRY_WIGGLE_AMP = 0.08;
-const CLEAR_CARRY_WIGGLE_FREQ = 22.0;
+const CLEAR_CARRY_ROT_Z = 1.05;
+const CLEAR_CARRY_WIGGLE_X_AMP = 0.07;
+const CLEAR_CARRY_WIGGLE_Y_AMP = 0.22;
+const CLEAR_CARRY_WIGGLE_Z_AMP = 0.09;
+const CLEAR_CARRY_WIGGLE_X_FREQ = 11.4; // 約 1.81Hz
+const CLEAR_CARRY_WIGGLE_Y_FREQ = 13.8; // 約 2.20Hz
+const CLEAR_CARRY_WIGGLE_Z_FREQ = 15.1; // 約 2.40Hz
 
 /** 100m 崩落後の 6F 自動合流演出タイムライン定数（秒） */
 const RIVET_REUNION_START_SEC = 1.65;
@@ -1166,7 +1179,7 @@ export function updatePlayerGameOverAnim(dt) {
 
 /**
  * 25m / 50m / 75m ステージクリア演出更新（計 4.45 秒）
- * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆左脇斜め抱え・2本ハシゴ体勢転換 → 2.85〜4.05s 2本ハシゴ登り → 4.05〜4.45s 見送り余韻）
+ * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆Sitting左脇抱え・体勢転換 → 2.85〜4.05s 2本ハシゴ登り → 4.05〜4.45s 見送り余韻）
  * @param {number} dt 秒
  */
 export function updatePlayerStageClearAnim(dt) {
@@ -1318,11 +1331,12 @@ export function updatePlayerStageClearAnim(dt) {
         world3D.playerAnim.play(shockClip, { loop: THREE.LoopRepeat, timeScale: 1.25, fade: 0.06, force: true });
       }
       if (world3D.friendAnim) {
-        // 捕獲直後から手足を高速でバタバタさせて抵抗（Wave 完全廃止）
-        const struggleClip = hasAnimClip(world3D.friendAnim, 'Running')
-          ? 'Running'
-          : (hasAnimClip(world3D.friendAnim, 'No') ? 'No' : 'Idle');
-        world3D.friendAnim.play(struggleClip, { loop: THREE.LoopRepeat, timeScale: 2.35, fade: 0.05, force: true });
+        // 捕獲瞬間から両膝を折り腕をすくめた抱えられ専用姿勢（Sitting）へ自然に移行
+        if (hasAnimClip(world3D.friendAnim, 'Sitting')) {
+          world3D.friendAnim.play('Sitting', { loop: THREE.LoopOnce, timeScale: 1.35, fade: 0.08, force: true });
+        } else {
+          world3D.friendAnim.play('Idle', { loop: THREE.LoopRepeat, fade: 0.08, force: true });
+        }
       }
       if (world3D.bossAnim) {
         const grabClip = hasAnimClip(world3D.bossAnim, 'Punch') ? 'Punch' : 'Yes';
@@ -1333,11 +1347,21 @@ export function updatePlayerStageClearAnim(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // Phase 3: 掴みタメ＆左脇・斜め抱え＆2本脱出ハシゴ体勢転換（2.25〜2.85秒）
+  // Phase 3: 掴み上げリフトアーク＆左脇 Sitting 抱え＆体勢転換（2.25〜2.85秒）
   // --------------------------------------------------------------------------
   world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.42, 10, safeDt);
 
-  const wiggleZ = Math.sin(elapsed * CLEAR_CARRY_WIGGLE_FREQ) * CLEAR_CARRY_WIGGLE_AMP;
+  const useSitCarry = Boolean(world3D.friendAnim && hasAnimClip(world3D.friendAnim, 'Sitting'));
+  const carryOffX = useSitCarry ? CLEAR_CARRY_OFFSET_X : CLEAR_CARRY_FALLBACK_OFFSET_X;
+  const carryOffY = useSitCarry ? CLEAR_CARRY_OFFSET_Y : CLEAR_CARRY_FALLBACK_OFFSET_Y;
+  const carryOffZ = useSitCarry ? CLEAR_CARRY_OFFSET_Z : CLEAR_CARRY_FALLBACK_OFFSET_Z;
+
+  // 2.42s から 0.18s で滑らかに立ち上がる 3 軸イヤイヤ抵抗揺れ（1.8〜2.4Hz・全境界 C1 連続）
+  const wiggleRamp = clamp((elapsed - CLEAR_WIGGLE_START_SEC) / CLEAR_WIGGLE_RAMP_SEC, 0, 1);
+  const wiggleT = Math.max(0, elapsed - CLEAR_WIGGLE_START_SEC);
+  const wiggleX = Math.sin(wiggleT * CLEAR_CARRY_WIGGLE_X_FREQ) * CLEAR_CARRY_WIGGLE_X_AMP * wiggleRamp;
+  const wiggleY = Math.sin(wiggleT * CLEAR_CARRY_WIGGLE_Y_FREQ) * CLEAR_CARRY_WIGGLE_Y_AMP * wiggleRamp;
+  const wiggleZ = Math.sin(wiggleT * CLEAR_CARRY_WIGGLE_Z_FREQ) * CLEAR_CARRY_WIGGLE_Z_AMP * wiggleRamp;
 
   if (elapsed < CLEAR_CLIMB_START_SEC) {
     const isTurningToLadder = elapsed >= CLEAR_TURN_START_SEC;
@@ -1353,20 +1377,24 @@ export function updatePlayerStageClearAnim(dt) {
       world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, targetBossRotY, 11, safeDt);
     }
 
+    // 捕獲直後 0.35s（2.25〜2.60s）の放物線リフトアーク（+0.18u）でひょいっと持ち上げ
+    const liftU = clamp((elapsed - CLEAR_ABDUCT_START_SEC) / CLEAR_LIFT_ARC_DUR_SEC, 0, 1);
+    const liftArcY = liftU < 1 ? Math.sin(liftU * Math.PI) * CLEAR_LIFT_ARC_HEIGHT : 0;
+
     // Z 軸を先行補間（rate: 18）してボスの手前外側から持ち上げ、全フレームでめり込みゼロを保証
     world3D.friendGroup.position.set(
-      expLerp(world3D.friendGroup.position.x, bossCtrl.x + CLEAR_CARRY_OFFSET_X, 10, safeDt),
-      expLerp(world3D.friendGroup.position.y, bossCtrl.y + CLEAR_CARRY_OFFSET_Y, 12, safeDt),
-      expLerp(world3D.friendGroup.position.z, bossCtrl.z + CLEAR_CARRY_OFFSET_Z, 18, safeDt)
+      expLerp(world3D.friendGroup.position.x, bossCtrl.x + carryOffX, 10, safeDt),
+      expLerp(world3D.friendGroup.position.y, bossCtrl.y + carryOffY + liftArcY, 12, safeDt),
+      expLerp(world3D.friendGroup.position.z, bossCtrl.z + carryOffZ, 18, safeDt)
     );
-    world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, 0, 14, safeDt);
-    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y, 12, safeDt);
+    world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, wiggleX, 14, safeDt);
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y + wiggleY, 12, safeDt);
     world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 12, safeDt);
     return;
   }
 
   // --------------------------------------------------------------------------
-  // Phase 4: 巨体用 2 本脱出ハシゴ登り（2.85〜4.05秒：昇降重音 4 拍）
+  // Phase 4: 巨体用 2 本脱出ハシゴ登り（2.85〜4.05秒：昇降重音 4 拍＋4拍バウンド）
   // --------------------------------------------------------------------------
   if (elapsed < CLEAR_CLIMB_END_SEC) {
     if (!stageClearState.climbAnimStarted) {
@@ -1394,6 +1422,7 @@ export function updatePlayerStageClearAnim(dt) {
     const v = clamp((elapsed - CLEAR_CLIMB_START_SEC) / CLEAR_CLIMB_DUR_SEC, 0, 1);
     const climbY = stageClearState.bossTargetY + (v * 0.60 + v * v * 0.40) * 6.6;
     const swayX = Math.sin(v * Math.PI * 4.0) * 0.08;
+    const climbBounceY = Math.abs(Math.sin(v * Math.PI * 4.0)) * CLEAR_CLIMB_BOUNCE_AMP;
 
     bossCtrl.x = stageClearState.bossTargetX + swayX;
     bossCtrl.y = climbY;
@@ -1404,14 +1433,14 @@ export function updatePlayerStageClearAnim(dt) {
       world3D.bossGroup.rotation.y = expLerpAngle(world3D.bossGroup.rotation.y, Math.PI, 14, safeDt);
     }
 
-    // 左脇・斜め抱え姿勢でボスと一緒に上昇（3D めり込み 0.00u・2D シルエット完全分離）
+    // Phase 3 から全軸 expLerp 連続追従（段差 0.000u・3D めり込み 0.00u・4拍バウンド＋3軸イヤイヤ抵抗）
     world3D.friendGroup.position.set(
-      bossCtrl.x + CLEAR_CARRY_OFFSET_X,
-      bossCtrl.y + CLEAR_CARRY_OFFSET_Y,
-      bossCtrl.z + CLEAR_CARRY_OFFSET_Z
+      expLerp(world3D.friendGroup.position.x, bossCtrl.x + carryOffX, 20, safeDt),
+      expLerp(world3D.friendGroup.position.y, bossCtrl.y + carryOffY + climbBounceY, 20, safeDt),
+      expLerp(world3D.friendGroup.position.z, bossCtrl.z + carryOffZ, 20, safeDt)
     );
-    world3D.friendGroup.rotation.x = 0;
-    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y, 12, safeDt);
+    world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, wiggleX, 14, safeDt);
+    world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y + wiggleY, 14, safeDt);
     world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 14, safeDt);
     return;
   }
