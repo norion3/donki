@@ -1,12 +1,8 @@
 /**
  * constants.js
- * @version v1.10 (Extended Intro/Clear Afterglow, Stage Ready Grace & 75m L4/L5 Jack Speed Tuning - Phase 1)
+ * @version v1.11 (6-Layer Z-Lane Depth Constants Z_LAYERS - Phase 1)
  * @changes
- *   - 初回起動オープニング演出の長さ INTRO_CUTSCENE_SEC を 2.55 → 3.75 秒へ延長
- *   - 25m / 50m / 75m ステージクリア余韻時間 AFTERGLOW_CLEAR_MS を 2850 → 4450 ms（喜び〜ボス急襲〜2本脱出ハシゴ登り〜見送り余韻）へ延長
- *   - 100m 全杭抜き周回クリア余韻時間 AFTERGLOW_RIVET_COLLAPSE_MS を 4150 → 4550 ms へ延長
- *   - 各ステージ開始直後の敵行動・タイマー初手猶予定数 STAGE_READY_GRACE_SEC（0.65 秒）を追加
- *   - LOOP_DIFFICULTY の L4 / L5 75m ジャッキ速度倍率 jackSpeedMul を 1.35 / 1.46 → 1.30 / 1.36 へ調整（ゴールはしご真下直撃を解消）
+ *   - 複数キャラ・木箱・タル・アイテムの重なり表示ルールを統一管理する確定版 6 層 Z レーン定数 Z_LAYERS（PLAYER / HAZARD / PICKUP / FIREBALL / RIVET / HEROINE / ENEMY / FURNACE / BOSS / CRATE およびはしご昇降前面 Z）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -39,6 +35,34 @@ export const STAGE_TOP_Y = 14.85;
 
 /** ステージ鉄骨ビームの厚み（天井下面判定と3Dデッキ厚みの単一基準値） */
 export const STAGE_BEAM_THICKNESS = 0.28;
+
+/** 確定版 6 層 Z レーン表示ルール定数（手前 → 奥の厳密奥行き階層・鉄骨奥行 ±0.89u 内収容） */
+export const Z_LAYERS = Object.freeze({
+  // Layer 6: はしご前面昇降・直下落下（現行維持）
+  PLAYER_LADDER: 1.24,
+  FIREBALL_LADDER: 1.28,
+  BARREL_LADDER: 1.38,
+
+  // Layer 5: 自機（通常走行・ジャンプの最優先視認層）
+  PLAYER: 0.48,
+
+  // Layer 4: 動的障害物（タル・エネルギー缶・バウンドジャッキ）
+  HAZARD: 0.34,
+
+  // Layer 3: 回収物（コイン・ハイパー電池）＆ 追跡火の玉
+  PICKUP: 0.24,
+  FIREBALL: 0.16,
+
+  // Layer 2: 100m 光る杭 ＆ 巡回敵・トゲ敵
+  RIVET: 0.00,
+  ENEMY: -0.14,
+
+  // Layer 1: ヒロイン・オイル炉・巨大ボス・木箱（奥側基準配置）
+  HEROINE: 0.00,
+  FURNACE: -0.22,
+  BOSS: -0.24,
+  CRATE: -0.54
+});
 
 /** カメラフレーミング目標横幅（左右支柱含む） */
 export const CAMERA_DESIRED_WIDTH = 11.6;

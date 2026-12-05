@@ -1,9 +1,9 @@
 /**
  * player_ctrl.js
- * @version v1.12 (Clear Bonus 4-Tier Non-Overlap Alignment & 100m Loop Clear Spacing - Phase 4)
+ * @version v1.13 (6-Layer Z-Lane Unification for Player Movement, Safe Recovery & GameOver - Phase 8)
  * @changes
- *   - triggerStageClear() における CLEAR +xxxx! および NO DAMAGE +500! の基準座標を 2 人の頭上中央 (midX, hr.y + 1.08) / (midX, hr.y + 1.40) へ整列固定し、iPhone SE を含む全機種でクリア 4 要素の縦被りを完全解消
- *   - triggerRivetCollapseClear()（100m 全体引き視点）における LOOP CLEAR / NO DAMAGE の配置高さを bossCtrl.y + 0.85 / bossCtrl.y + 1.75 へ離隔調整
+ *   - constants.js から Z_LAYERS をインポートし、updatePlayer() の通常時プレイヤー Z を Z_LAYERS.PLAYER（+0.48）、はしご昇降 Z を Z_LAYERS.PLAYER_LADDER（+1.24）へ統一
+ *   - warpPlayerToSafeRecovery() の安全床復帰 Z を Z_LAYERS.PLAYER、finalizeGameOver() のダウン演出 Z（player.deathZ）を +0.54 へ統一
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -19,6 +19,7 @@ import {
   PLAYER_MAX_FALL_VY,
   PLAYER_HEAD_HEIGHT,
   STAGE_BEAM_THICKNESS,
+  Z_LAYERS,
   PLAYER_FALL_DAMAGE_THRESHOLD,
   ABYSS_Y,
   PLAYER_COYOTE_TIME,
@@ -324,7 +325,7 @@ function warpPlayerToSafeRecovery() {
   player.currentFloorIdx = safe.floorIdx;
   player.x = safe.x;
   player.y = safe.y + 0.04;
-  player.z = 0;
+  player.z = Z_LAYERS.PLAYER;
   player.vx = 0;
   player.vy = 0;
   player.grounded = true;
@@ -341,7 +342,7 @@ function warpPlayerToSafeRecovery() {
   ladderRegrabCooldown = 0;
 
   if (world3D.playerGroup) {
-    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.position.set(player.x, player.y, Z_LAYERS.PLAYER);
   }
   spawnParticles(player.x, player.y + 0.5, 0, 0x38bdf8, 12, 4.2);
 }
@@ -382,7 +383,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   stepSoundTimer = 0;
 
   player.deathTargetX = findSafeDeathX(player.x, player.currentFloorIdx, knockDir || -player.facing);
-  player.deathZ = 0.34;
+  player.deathZ = 0.54;
   player.deathDelay = 0.24;
   player.deathAnimStarted = false;
   player.vx = 0;
@@ -1314,10 +1315,10 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期（残り警告専用点滅）
+  // 6) 3D プレイヤー位置・無敵点滅・ハイパー電池オーラ同期（残り警告専用点滅・6層 Z レーン統一）
   // --------------------------------------------------------------------------
-  const targetZ = player.onLadder ? 1.24 : 0;
-  player.z = expLerp(safeFinite(player.z, 0), targetZ, 22, safeDt);
+  const targetZ = player.onLadder ? Z_LAYERS.PLAYER_LADDER : Z_LAYERS.PLAYER;
+  player.z = expLerp(safeFinite(player.z, Z_LAYERS.PLAYER), targetZ, 22, safeDt);
 
   const targetAirOffsetY = (!player.grounded && !player.onLadder && !player.onElevator) ? -0.12 : 0;
   airVisualOffsetY = expLerp(airVisualOffsetY, targetAirOffsetY, 22, safeDt);

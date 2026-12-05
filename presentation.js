@@ -1,18 +1,19 @@
 /**
  * presentation.js
- * @version v1.6 (4-Tier Clear Text Alignment, 4-Beat Step Climb, Friend-Follow Abduction HELP! & Player Step-Forward - Phase 5)
+ * @version v1.7 (6-Layer Z-Lane Continuity for Intro, Clear Swoop & 100m Reunion - Phase 6)
  * @changes
- *   - ステージクリア時の 4 要素の縦位置を SE 基準完全非重複レイアウトへ整列（ハート hr.y + 0.32 / ゴール祝福台詞 hr.y + 0.74 / OH NO! (targetPX - 0.10, hr.y + 0.48)）
- *   - Phase 4 巨体用 2 本脱出ハシゴ登り軌道を 4 拍ステップ波付き単調増加カーブ (0.22v + 0.78v^2 - 0.008 * sin(8πv)) * 6.4 へ更新し、前半どっしり・後半しっかり退出する連れ去り感を強化
- *   - 2.75s にヒロイン左顔横 (fg.x - 0.36, fg.y - 0.44) から追従 HELP!（abducthelp）と sound.playHelpCall() を 1 回発火し、登り 4 拍ごとにヒロイン頭上へピンク＆白の焦り小粒子 2 粒を放出
- *   - 2.85s 以降のバルコニー自機へ +0.22u 一歩踏み出しつつ見上げる（rotY = 0.58）演技を追加
+ *   - constants.js から Z_LAYERS・lerp をインポートし、initIntroCutscene() / finishIntroCutscene() / updateIntroCutscene() のプレイヤー Z を Z_LAYERS.PLAYER、着地＆スキップ後のボス Z を Z_LAYERS.BOSS（跳躍中 Z も lerp(0.15, Z_LAYERS.BOSS, u) + sin アークで完全連続化）へ統一
+ *   - stageClearState へ bossStartZ を導入し、クリア急襲 Phase 2 の Z 軌道を lerp(bossStartZ, 0.08, u) + sin アークへ変更して Z_LAYERS.BOSS からの瞬間ワープ（0.00u）を解消
+ *   - updatePlayerRivetCollapseAnim() の Phase A/B でプレイヤー Z を Z_LAYERS.PLAYER に維持し、Phase C 跳躍も startZ からの連続 Z 補間（lerp(startZ, 0.08, u) + sin アーク）へ変更
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
 
 import {
   INTRO_CUTSCENE_SEC,
+  Z_LAYERS,
   clamp,
+  lerp,
   safeFinite
 } from './constants.js?v=1';
 
@@ -244,6 +245,7 @@ const stageClearState = {
   phase: 'celebrate',
   bossStartX: 0,
   bossStartY: 0,
+  bossStartZ: Z_LAYERS.BOSS,
   bossTargetX: 0,
   bossTargetY: 0,
   climbAnimStarted: false,
@@ -273,6 +275,7 @@ const rivetReunionState = {
   phase: 'wait',
   startX: 0,
   startY: 0,
+  startZ: Z_LAYERS.PLAYER,
   trailTimer: 0
 };
 
@@ -304,6 +307,7 @@ function resetTransientStates() {
   stageClearState.active = false;
   stageClearState.elapsed = 0;
   stageClearState.phase = 'celebrate';
+  stageClearState.bossStartZ = Z_LAYERS.BOSS;
   stageClearState.climbAnimStarted = false;
   stageClearState.climbSoundTimer = 0;
   stageClearState.climbSoundCount = 0;
@@ -323,6 +327,7 @@ function resetTransientStates() {
   rivetReunionState.phase = 'wait';
   rivetReunionState.startX = 0;
   rivetReunionState.startY = 0;
+  rivetReunionState.startZ = Z_LAYERS.PLAYER;
   rivetReunionState.trailTimer = 0;
 
   ambientQuipState.heroineTimer = 5.5 + Math.random() * 3.0;
@@ -794,6 +799,8 @@ export function initIntroCutscene(stageDef = stageRuntime.stageDef) {
   bossCtrl.z = 0.15;
   bossCtrl.rotY = -0.22;
 
+  player.z = Z_LAYERS.PLAYER;
+
   if (world3D.bossGroup) {
     world3D.bossGroup.visible = true;
     world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
@@ -801,12 +808,12 @@ export function initIntroCutscene(stageDef = stageRuntime.stageDef) {
   }
   if (world3D.friendGroup) {
     world3D.friendGroup.visible = true;
-    world3D.friendGroup.position.set(hr.x, hr.y, 0);
+    world3D.friendGroup.position.set(hr.x, hr.y, Z_LAYERS.HEROINE);
     world3D.friendGroup.rotation.set(0, -0.35, 0);
   }
   if (world3D.playerGroup) {
     world3D.playerGroup.visible = true;
-    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.position.set(player.x, player.y, Z_LAYERS.PLAYER);
     world3D.playerGroup.rotation.set(0, player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
   }
 
@@ -845,13 +852,13 @@ export function finishIntroCutscene(wasSkipped = false) {
     const bDef = def.boss;
     bossCtrl.x = bDef.x;
     bossCtrl.y = bDef.y;
-    bossCtrl.z = 0;
+    bossCtrl.z = Z_LAYERS.BOSS;
     bossCtrl.rotY = (bDef.mode === 'barrel_thrower' || bDef.mode === 'jack_thrower')
       ? Math.PI * 0.42
       : 0;
     if (world3D.bossGroup) {
       world3D.bossGroup.visible = true;
-      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
       world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
     }
     if (world3D.bossAnim) {
@@ -864,7 +871,7 @@ export function finishIntroCutscene(wasSkipped = false) {
     const hr = def.heroine;
     if (world3D.friendGroup) {
       world3D.friendGroup.visible = true;
-      world3D.friendGroup.position.set(hr.x, hr.y, 0);
+      world3D.friendGroup.position.set(hr.x, hr.y, Z_LAYERS.HEROINE);
       world3D.friendGroup.rotation.set(0, -0.30, 0);
     }
     if (world3D.friendAnim) {
@@ -873,9 +880,10 @@ export function finishIntroCutscene(wasSkipped = false) {
     }
   }
 
+  player.z = Z_LAYERS.PLAYER;
   if (world3D.playerGroup) {
     world3D.playerGroup.visible = true;
-    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.position.set(player.x, player.y, Z_LAYERS.PLAYER);
     world3D.playerGroup.rotation.set(0, player.facing > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
   }
   if (world3D.playerAnim) {
@@ -917,7 +925,7 @@ export function updateIntroCutscene(dt) {
       world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
     }
   }
-  // Phase 2 (0.55〜1.20s): ボスが 7F から 6F 定位置へ大きな弧を描いて豪快に跳び降りる（0.65s）
+  // Phase 2 (0.55〜1.20s): ボスが 7F から 6F 定位置へ大きな弧を描いて豪快に跳び降りる（0.65s・Z 連続補間）
   else if (t < INTRO_LAND_SEC) {
     if (!introState.leapStarted) {
       introState.leapStarted = true;
@@ -931,7 +939,7 @@ export function updateIntroCutscene(dt) {
     const u = clamp((t - INTRO_STANCE_DUR_SEC) / INTRO_LEAP_DUR_SEC, 0, 1);
     bossCtrl.x = introState.bossStartX + (bDef.x - introState.bossStartX) * u;
     bossCtrl.y = introState.bossStartY + (bDef.y - introState.bossStartY) * u + Math.sin(u * Math.PI) * 1.45;
-    bossCtrl.z = Math.sin(u * Math.PI) * 0.55;
+    bossCtrl.z = lerp(0.15, Z_LAYERS.BOSS, u) + Math.sin(u * Math.PI) * 0.55;
     bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, -Math.PI * 0.35, 10, safeDt);
     if (world3D.bossGroup) {
       world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
@@ -942,10 +950,10 @@ export function updateIntroCutscene(dt) {
   else {
     bossCtrl.x = bDef.x;
     bossCtrl.y = bDef.y;
-    bossCtrl.z = 0;
+    bossCtrl.z = Z_LAYERS.BOSS;
     bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, Math.PI * 0.42, 12, safeDt);
     if (world3D.bossGroup) {
-      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+      world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
       world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
     }
 
@@ -1055,6 +1063,7 @@ export function initStageClearSequence(stageDef = stageRuntime.stageDef) {
     stageClearState.bossTargetX + 3.2
   );
   stageClearState.bossStartY = safeFinite(bossCtrl.y, stageClearState.bossTargetY - 2.6);
+  stageClearState.bossStartZ = safeFinite(bossCtrl.z, Z_LAYERS.BOSS);
 
   if (world3D.bossGroup) {
     world3D.bossGroup.visible = true;
@@ -1086,6 +1095,7 @@ export function initRivetReunionState() {
   rivetReunionState.phase = 'wait';
   rivetReunionState.startX = player.x;
   rivetReunionState.startY = player.y;
+  rivetReunionState.startZ = safeFinite(player.z, Z_LAYERS.PLAYER);
   rivetReunionState.trailTimer = 0;
 
   if (world3D.playerAnim) {
@@ -1218,6 +1228,7 @@ export function updatePlayerStageClearAnim(dt) {
       stageClearState.bossTargetX + 3.2
     );
     stageClearState.bossStartY = safeFinite(bossCtrl.y, stageClearState.bossTargetY - 2.6);
+    stageClearState.bossStartZ = safeFinite(bossCtrl.z, Z_LAYERS.BOSS);
   }
 
   stageClearState.elapsed += safeDt;
@@ -1259,6 +1270,7 @@ export function updatePlayerStageClearAnim(dt) {
         stageClearState.bossTargetX + 3.2
       );
       stageClearState.bossStartY = safeFinite(bossCtrl.y, hr.y - 2.6);
+      stageClearState.bossStartZ = safeFinite(bossCtrl.z, Z_LAYERS.BOSS);
 
       sound.playJump();
       if (world3D.bossGroup) {
@@ -1274,7 +1286,7 @@ export function updatePlayerStageClearAnim(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // Phase 2: ボス急襲跳躍（1.65〜2.25秒：2本脱出ハシゴ前 centerX へ着地）
+  // Phase 2: ボス急襲跳躍（1.65〜2.25秒：2本脱出ハシゴ前 centerX へ連続 Z 補間で着地）
   // --------------------------------------------------------------------------
   if (stageClearState.phase === 'swoop') {
     updateGoalGestureSequence(safeDt);
@@ -1283,7 +1295,7 @@ export function updatePlayerStageClearAnim(dt) {
     const u = clamp((elapsed - CLEAR_SWOOP_START_SEC) / CLEAR_SWOOP_DUR_SEC, 0, 1);
     const bx = stageClearState.bossStartX + (stageClearState.bossTargetX - stageClearState.bossStartX) * u;
     const by = stageClearState.bossStartY + (stageClearState.bossTargetY - stageClearState.bossStartY) * u + Math.sin(u * Math.PI) * 1.90;
-    const bz = Math.sin(u * Math.PI) * 0.62 + 0.08 * u;
+    const bz = lerp(stageClearState.bossStartZ, 0.08, u) + Math.sin(u * Math.PI) * 0.62;
 
     bossCtrl.x = bx;
     bossCtrl.y = by;
@@ -1507,15 +1519,17 @@ export function updatePlayerRivetCollapseAnim(dt) {
   const hr = stageDef ? stageDef.heroine : null;
   rivetReunionState.elapsed += safeDt;
 
-  // Phase A/B: ボス墜落＋激突余韻（0.00〜1.65秒）は安全な外側足場で待機
+  // Phase A/B: ボス墜落＋激突余韻（0.00〜1.65秒）は安全な外側足場で Z_LAYERS.PLAYER を維持して待機
   if (rivetReunionState.phase === 'wait') {
-    world3D.playerGroup.position.set(player.x, player.y, 0.06);
+    player.z = expLerp(safeFinite(player.z, Z_LAYERS.PLAYER), Z_LAYERS.PLAYER, 12, safeDt);
+    world3D.playerGroup.position.set(player.x, player.y, player.z);
     world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0, 8, safeDt);
 
     if (rivetReunionState.elapsed >= RIVET_REUNION_START_SEC) {
       rivetReunionState.phase = 'jump';
       rivetReunionState.startX = player.x;
       rivetReunionState.startY = player.y;
+      rivetReunionState.startZ = safeFinite(player.z, Z_LAYERS.PLAYER);
       rivetReunionState.trailTimer = 0;
       sound.playJump();
       if (world3D.playerAnim) {
@@ -1531,7 +1545,7 @@ export function updatePlayerRivetCollapseAnim(dt) {
     return;
   }
 
-  // Phase C: 6F ヒロインのもとへ 3 次ベジェ軌道（中央吹き抜け通過＋手前 Z アーク）で自動跳躍（1.65〜2.35秒）
+  // Phase C: 6F ヒロインのもとへ 3 次ベジェ軌道（中央吹き抜け通過＋連続 Z アーク）で自動跳躍（1.65〜2.35秒）
   if (rivetReunionState.phase === 'jump') {
     const u = clamp((rivetReunionState.elapsed - RIVET_REUNION_START_SEC) / RIVET_REUNION_JUMP_DUR, 0, 1);
     const tx = hr ? safeFinite(hr.clearPlayerX, -0.60) : -0.60;
@@ -1546,7 +1560,7 @@ export function updatePlayerRivetCollapseAnim(dt) {
 
     player.x = om * om * om * sx + 3 * om * om * u * p1x + 3 * om * u * u * tx + u * u * u * tx;
     player.y = om * om * om * sy + 3 * om * om * u * p1y + 3 * om * u * u * p2y + u * u * u * ty;
-    player.z = 0.08 * u + Math.sin(u * Math.PI) * 1.35;
+    player.z = lerp(rivetReunionState.startZ, 0.08, u) + Math.sin(u * Math.PI) * 1.35;
 
     world3D.playerGroup.position.set(player.x, player.y, player.z);
     world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.15, 10, safeDt);

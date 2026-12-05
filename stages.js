@@ -1,11 +1,11 @@
 /**
  * stages.js
- * @version v1.6 (Giant Boss Dual Escape Ladders & 75m Goal/Enemy/Jack Calibration - Phase 2)
+ * @version v1.7 (25m Barrel Stack Z Tightening & 75m Stage 3 Balance Calibration - Phase 2)
  * @changes
- *   - 25m / 50m / 75m にクリア拉致演出専用の巨体用 2 本脱出ハシゴ定義（escapeLadders・物理 ladders と完全分離・奥 z = -0.48）を追加し、finalizeStageDef() で yBottom / yTop 等を事前凍結するよう拡張（100m は空配列）
- *   - 75m（STAGE_75M）のゴール床（id: 10）右端 xMax を 4.4 → 4.55 へ拡張し、ヒロイン座標を x: 2.85 / clearPlayerX: 1.85 / clearFriendX: 2.95 へ調整（ボス右足はみ出し解消・全3面統一構図化）
- *   - 75m（STAGE_75M）の右島3（floorIdx: 7）の敵タイプを spiky → walker（踏みつけ可能）へ緩和
- *   - 75m（STAGE_75M）のバウンドジャッキ発射位置 jackSpawner.startX を -2.9 → -3.05 へ調整（全周回でゴールはしご真下直撃を解消）
+ *   - 25m（STAGE_25M）の装飾タル山 barrelStack の Z 座標を -0.26 / -0.26 / +0.20 / -0.03 へ密着最適化（スリム化タルの前後隙間浮きを防止）
+ *   - 75m（STAGE_75M）の炎の敵（fireballConfig）から中島スポーンを完全撤去し、初期1体を右島1（floorIdx: 5, x: 4.35）・2体目を左島1F（floorIdx: 0, x: -4.65）へ配置、L1最大1体（maxCountL1: 1）・上限2体（maxCountCap: 2）・5F侵入制限（maxFloorIdx: 8）を設定
+ *   - 75m（STAGE_75M）の右島はしご4本を x: 3.25 / 4.25、右島コインを x: 3.75、右島1木箱を左島1F（x: -3.40）へ移設し、ジャッキ（startX: -3.10, speed: 2.25, dropEdgeX: 5.05）のはしご直撃を解消
+ *   - 75m（STAGE_75M）のリフト幅を 1.66・速度を 1.05、右島4の高さを 9.20、巡回敵2体の速度を 1.05 / 1.00 へ微調整
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -244,10 +244,10 @@ const STAGE_25M = finalizeStageDef({
     hurtMinX: -2.65
   },
   barrelStack: [
-    { x: -4.92, yOff: 0.36, z: -0.22, rotY:  0.12 },
-    { x: -4.24, yOff: 0.36, z: -0.22, rotY: -0.10 },
-    { x: -4.58, yOff: 0.36, z:  0.40, rotY:  0.20 },
-    { x: -4.56, yOff: 0.98, z:  0.02, rotY: -0.06 }
+    { x: -4.92, yOff: 0.36, z: -0.26, rotY:  0.12 },
+    { x: -4.24, yOff: 0.36, z: -0.26, rotY: -0.10 },
+    { x: -4.58, yOff: 0.36, z:  0.20, rotY:  0.20 },
+    { x: -4.56, yOff: 0.98, z: -0.03, rotY: -0.06 }
   ],
   heroine: { floorIdx: 6, x: 0.7, goalRadius: 1.05, clearPlayerX: -0.25, clearFriendX: 0.85 },
   enemies: [
@@ -409,7 +409,7 @@ const STAGE_75M = finalizeStageDef({
     // id 7: 右島3
     { id: 7,  label: 'right_island_3',  xMin: 2.85, xMax: STAGE_WIDTH_HALF, yLeft: 6.60, yRight: 6.60, color: 0x10b981, hasSteps: false },
     // id 8: 右島4
-    { id: 8,  label: 'right_island_4',  xMin: 2.85, xMax: STAGE_WIDTH_HALF, yLeft: 9.50, yRight: 9.50, color: 0x059669, hasSteps: false },
+    { id: 8,  label: 'right_island_4',  xMin: 2.85, xMax: STAGE_WIDTH_HALF, yLeft: 9.20, yRight: 9.20, color: 0x059669, hasSteps: false },
     // id 9: 5F バウンドジャッキ回廊（左ボス→右へ跳ね飛ぶ）
     { id: 9,  label: 'floor_5f_jacks',  xMin: -STAGE_WIDTH_HALF, xMax: STAGE_WIDTH_HALF, yLeft: 12.15, yRight: 12.35, color: 0x14b8a6, hasSteps: true },
     // id 10: 6F ゴールバルコニー（巨体用2本脱出ハシゴ＆ボス着地余白確保）
@@ -421,11 +421,11 @@ const STAGE_75M = finalizeStageDef({
     // 中央島はしご塔（±0.36 ジグザグ配置）
     { x: -0.36, fromFloor: 2, toFloor: 3 },
     { x:  0.36, fromFloor: 3, toFloor: 4 },
-    // 右島連続はしご塔（右島1→2→3→4→5F：完全ジグザグ配置）
-    { x:  3.35, fromFloor: 5, toFloor: 6 },
-    { x:  4.45, fromFloor: 6, toFloor: 7 },
-    { x:  3.35, fromFloor: 7, toFloor: 8 },
-    { x:  4.45, fromFloor: 8, toFloor: 9 },
+    // 右島連続はしご塔（右島1→2→3→4→5F：ジャッキ落下端 5.05 と 0.80u 分離した完全ジグザグ配置）
+    { x:  3.25, fromFloor: 5, toFloor: 6 },
+    { x:  4.25, fromFloor: 6, toFloor: 7 },
+    { x:  3.25, fromFloor: 7, toFloor: 8 },
+    { x:  4.25, fromFloor: 8, toFloor: 9 },
     // 5F→6F ゴールはしご（5Fを左へ進んでジャッキを潜り抜けて登る）
     { x:  0.9,  fromFloor: 9, toFloor: 10 }
   ],
@@ -435,25 +435,28 @@ const STAGE_75M = finalizeStageDef({
   furnaces: [],
   elevators: [
     // 左上昇リフト系統
-    { id: 'elev_left',  x: -1.75, width: 1.56, yMin: -0.4, yMax: 10.3, dir:  1, speed: 1.15, platformCount: 3, color: 0x38bdf8 },
+    { id: 'elev_left',  x: -1.75, width: 1.66, yMin: -0.4, yMax: 10.3, dir:  1, speed: 1.05, platformCount: 3, color: 0x38bdf8 },
     // 右下降リフト系統
-    { id: 'elev_right', x:  1.75, width: 1.56, yMin: -0.4, yMax: 10.3, dir: -1, speed: 1.15, platformCount: 3, color: 0xf472b6 }
+    { id: 'elev_right', x:  1.75, width: 1.66, yMin: -0.4, yMax: 10.3, dir: -1, speed: 1.05, platformCount: 3, color: 0xf472b6 }
   ],
   rivets: [],
   conveyorCans: [],
   jackSpawner: Object.freeze({
     floorIdx: 9,
-    startX: -3.05,
-    speed: 2.50,
+    startX: -3.10,
+    speed: 2.25,
     bounceVy: 6.6,
-    dropEdgeX: 4.85
+    dropEdgeX: 5.05
   }),
   fireballConfig: {
-    initialCount: 2,
+    initialCount: 1,
+    maxCountL1: 1,
+    maxCountCap: 2,
+    maxFloorIdx: 8,
     spawnFromFurnace: false,
     spawnPositions: [
-      { floorIdx: 6, x: 3.8 },
-      { floorIdx: 3, x: 0.0 }
+      { floorIdx: 5, x:  4.35 },
+      { floorIdx: 0, x: -4.65 }
     ]
   },
   playerSpawn: { floorIdx: 0, x: -4.15, facing: 1 },
@@ -469,12 +472,12 @@ const STAGE_75M = finalizeStageDef({
   barrelStack: [],
   heroine: { floorIdx: 10, x: 2.85, goalRadius: 1.05, clearPlayerX: 1.85, clearFriendX: 2.95 },
   enemies: [
-    { floorIdx: 1, x: -3.6, type: 'walker', speed: 1.20, dir: -1 },
-    { floorIdx: 7, x:  4.0, type: 'walker', speed: 1.15, dir: -1 }
+    { floorIdx: 1, x: -3.6, type: 'walker', speed: 1.05, dir: -1 },
+    { floorIdx: 7, x:  4.0, type: 'walker', speed: 1.00, dir: -1 }
   ],
   crates: [
     { floorIdx: 9, x: -1.40, hasBattery: false },
-    { floorIdx: 5, x:  4.45, hasBattery: false },
+    { floorIdx: 0, x: -3.40, hasBattery: false },
     { floorIdx: 9, x:  2.5,  hasBattery: false }
   ],
   batteries: [
@@ -485,8 +488,8 @@ const STAGE_75M = finalizeStageDef({
     { floorIdx: 1, x: -4.6  },
     { floorIdx: 2, x:  0.36 },
     { floorIdx: 4, x:  0.0  },
-    { floorIdx: 6, x:  3.90 },
-    { floorIdx: 8, x:  3.90 },
+    { floorIdx: 6, x:  3.75 },
+    { floorIdx: 8, x:  3.75 },
     { floorIdx: 9, x: -0.4  }
   ]
 });

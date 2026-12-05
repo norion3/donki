@@ -1,14 +1,21 @@
 /**
  * materials.js
- * @version v1.3 (100m Rivet Cyan-White Complementary Highlight - Phase 5)
+ * @version v1.4 (Slim Depth Meshes for 6-Layer Z-Lanes & Floating Battery Floor Guide Ring - Phase 3)
  * @changes
- *   - 100m ステージの光るボルト杭（createRivetMesh）のボルト頭部・シャフト・周囲グローリングを、暖色系アンバー床から一目で際立つシアン白補色ハイライトへ刷新
+ *   - createBarrelMesh() のタル長さを 0.66 → 0.44（タガ z = ±0.12・回転マーク奥行 0.46）へスマート化
+ *   - createEnemyMesh() の巡回敵・トゲ敵の奥行を 0.65 倍へ調整し、目を表面密着配置（z = 0.215 / 0.252）・前後トゲ z = ±0.13・足奥行 0.18 へ最適化（Y 回転 ±0.4 込み実占有 [-0.29, +0.33]・正面見た目不変）
+ *   - createEnergyCanMesh() の缶半径を 0.28 → 0.25（リム 0.27・チャージバンド 0.265）へ微スリム化
+ *   - createCrateMesh() の木箱奥行を 0.76 → 0.40（補強枠 0.44・発光コア z = 0.21）へスマート化
+ *   - createPickupMesh(kind, isFloating) にて空中ハイパー電池（isFloating = true）時の床面ガイドリング（name = 'battery-guide-ring'）を追加
  *
  * Tier 2 機構モジュール：Three.js 単一エントリ・GPUリソース共有キャッシュ・全3Dメッシュ生成工場
  */
 
 import * as THREE from 'https://esm.sh/three@0.160.0';
-import { safeFinite } from './constants.js?v=1';
+import {
+  FLOATING_BATTERY_Y_OFFSET,
+  safeFinite
+} from './constants.js?v=1';
 
 // 他モジュール（world.js / camera.js / entity.js 等）が必ず同一 Three.js インスタンスを共有するための再エクスポート
 export { THREE };
@@ -169,14 +176,14 @@ export function getParticleMaterial(colorHex) {
 
 /**
  * 1) 木タル ／ 鉄タル メッシュ生成（25m ステージ用）
- * Z軸方向へ寝かせた横転がり構造＋タガ2本＋回転視認マーク
+ * Z軸方向へ寝かせた横転がり構造（長さ 0.44・タガ ±0.12・回転視認マーク 0.46）
  * @param {boolean} isIron
  * @returns {THREE.Group}
  */
 export function createBarrelMesh(isIron = false) {
   const group = new THREE.Group();
   const radius = 0.36;
-  const length = 0.66;
+  const length = 0.44;
 
   const bodyGeo = getSharedGeometry('barrel_body', () => {
     const g = new THREE.CylinderGeometry(radius, radius, length, 16);
@@ -210,15 +217,15 @@ export function createBarrelMesh(isIron = false) {
     : getSharedStandardMat('barrel_wood_hoop', { color: 0x334155, metalness: 0.8, roughness: 0.3 });
 
   const hoopFront = new THREE.Mesh(hoopGeo, hoopMat);
-  hoopFront.position.z = 0.18;
+  hoopFront.position.z = 0.12;
   group.add(hoopFront);
 
   const hoopBack = new THREE.Mesh(hoopGeo, hoopMat);
-  hoopBack.position.z = -0.18;
+  hoopBack.position.z = -0.12;
   group.add(hoopBack);
 
   // 回転視認マーク
-  const markGeo = getSharedBoxGeo(0.16, 0.56, length + 0.04);
+  const markGeo = getSharedBoxGeo(0.16, 0.56, length + 0.02);
   const markMat = isIron
     ? getSharedStandardMat('barrel_iron_mark', { color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 0.5 })
     : getSharedStandardMat('barrel_wood_mark', { color: 0xfde68a, roughness: 0.6, metalness: 0.1 });
@@ -229,6 +236,7 @@ export function createBarrelMesh(isIron = false) {
 
 /**
  * 2) 巡回敵（walker）／ トゲ敵（spiky）メッシュ生成
+ * 正面シルエットを維持したまま Z 奥行を 0.65 倍＆目の表面密着配置へ最適化（Y 回転 ±0.4 込み実占有 [-0.29, +0.33]）
  * @param {'walker'|'spiky'} type
  * @returns {THREE.Group}
  */
@@ -243,10 +251,11 @@ export function createEnemyMesh(type = 'walker') {
 
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.y = 0.42;
+  body.scale.set(1, 1, 0.65);
   body.castShadow = true;
   group.add(body);
 
-  // ロボット目（白目＋黒目）
+  // ロボット目（白目＋黒目：表面密着配置で Y 回転時の手前張り出しを抑制）
   const eyeWhiteGeo = getSharedGeometry('enemy_eye_white', () => new THREE.SphereGeometry(0.1, 8, 8));
   const eyePupilGeo = getSharedGeometry('enemy_eye_pupil', () => new THREE.SphereGeometry(0.055, 8, 8));
   const eyeWhiteMat = getSharedBasicMat('white', { color: 0xffffff });
@@ -256,11 +265,13 @@ export function createEnemyMesh(type = 'walker') {
   for (let i = 0; i < eyeOffsets.length; i++) {
     const ex = eyeOffsets[i];
     const ew = new THREE.Mesh(eyeWhiteGeo, eyeWhiteMat);
-    ew.position.set(ex, 0.48, 0.34);
+    ew.position.set(ex, 0.48, 0.215);
+    ew.scale.set(1, 1, 0.65);
     group.add(ew);
 
     const ep = new THREE.Mesh(eyePupilGeo, eyePupilMat);
-    ep.position.set(ex, 0.48, 0.42);
+    ep.position.set(ex, 0.48, 0.252);
+    ep.scale.set(1, 1, 0.65);
     group.add(ep);
   }
 
@@ -278,19 +289,20 @@ export function createEnemyMesh(type = 'walker') {
       [0, 0.88, 0, 0, 0],
       [-0.24, 0.78, 0, 0, 0.55],
       [0.24, 0.78, 0, 0, -0.55],
-      [0, 0.78, 0.2, 0.45, 0],
-      [0, 0.78, -0.2, -0.45, 0]
+      [0, 0.78, 0.13, 0.45, 0],
+      [0, 0.78, -0.13, -0.45, 0]
     ];
     for (let i = 0; i < spikeOffsets.length; i++) {
       const [sx, sy, sz, rx, rz] = spikeOffsets[i];
       const sp = new THREE.Mesh(spikeGeo, spikeMat);
       sp.position.set(sx, sy, sz);
       sp.rotation.set(rx, 0, rz);
+      sp.scale.set(1, 1, 0.65);
       group.add(sp);
     }
   } else {
     // 巡回敵の足
-    const footGeo = getSharedBoxGeo(0.18, 0.12, 0.26);
+    const footGeo = getSharedBoxGeo(0.18, 0.12, 0.18);
     const footMat = getSharedStandardMat('enemy_walker_foot', { color: 0x065f46, roughness: 0.5 });
     const footLeft = new THREE.Mesh(footGeo, footMat);
     footLeft.position.set(-0.18, 0.06, 0);
@@ -425,13 +437,13 @@ export function createFireballMesh() {
 }
 
 /**
- * 4) エネルギー缶メッシュ生成（50m コンベア工場用）
+ * 4) エネルギー缶メッシュ生成（50m コンベア工場用・半径 0.25 / リム 0.27 / バンド 0.265）
  * @returns {THREE.Group}
  */
 export function createEnergyCanMesh() {
   const group = new THREE.Group();
 
-  const bodyGeo = getSharedCylinderGeo(0.28, 0.28, 0.64, 14);
+  const bodyGeo = getSharedCylinderGeo(0.25, 0.25, 0.64, 14);
   const bodyMat = getSharedStandardMat('energy_can_body', {
     color: 0xea580c,
     emissive: 0x9a3412,
@@ -445,7 +457,7 @@ export function createEnergyCanMesh() {
   group.add(body);
 
   // 上下メタリックリム
-  const rimGeo = getSharedCylinderGeo(0.30, 0.30, 0.06, 14);
+  const rimGeo = getSharedCylinderGeo(0.27, 0.27, 0.06, 14);
   const rimMat = getSharedStandardMat('energy_can_rim', { color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
   const rimTop = new THREE.Mesh(rimGeo, rimMat);
   rimTop.position.y = 0.64;
@@ -456,7 +468,7 @@ export function createEnergyCanMesh() {
   group.add(rimBot);
 
   // 中央の発光チャージバンド
-  const bandGeo = getSharedCylinderGeo(0.295, 0.295, 0.14, 14);
+  const bandGeo = getSharedCylinderGeo(0.265, 0.265, 0.14, 14);
   const bandMat = getSharedStandardMat('energy_can_band', {
     color: 0xfef08a,
     emissive: 0xfacc15,
@@ -577,14 +589,14 @@ export function createRivetMesh() {
 }
 
 /**
- * 7) 木箱 ／ 電池入り光る木箱メッシュ生成
+ * 7) 木箱 ／ 電池入り光る木箱メッシュ生成（Z 厚み 0.40・枠 0.44・発光コア z = 0.21）
  * @param {boolean} hasBattery
  * @returns {THREE.Group}
  */
 export function createCrateMesh(hasBattery = false) {
   const group = new THREE.Group();
 
-  const boxGeo = getSharedBoxGeo(0.76, 0.76, 0.76);
+  const boxGeo = getSharedBoxGeo(0.76, 0.76, 0.40);
   const boxMat = hasBattery
     ? getSharedStandardMat('crate_battery_box', {
         color: 0xf59e0b,
@@ -606,7 +618,7 @@ export function createCrateMesh(hasBattery = false) {
   group.add(box);
 
   // 補強枠
-  const crossGeo = getSharedBoxGeo(0.80, 0.12, 0.80);
+  const crossGeo = getSharedBoxGeo(0.80, 0.12, 0.44);
   const frameMat = hasBattery
     ? getSharedStandardMat('crate_battery_frame', { color: 0xfef08a, roughness: 0.45 })
     : getSharedStandardMat('crate_wood_frame', { color: 0x78350f, roughness: 0.6 });
@@ -619,7 +631,7 @@ export function createCrateMesh(hasBattery = false) {
     const glowGeo = getSharedGeometry('crate_battery_core', () => new THREE.OctahedronGeometry(0.22, 0));
     const glowMat = getSharedBasicMat('crate_glow_yellow', { color: 0xfef08a });
     const glow = new THREE.Mesh(glowGeo, glowMat);
-    glow.position.set(0, 0.38, 0.38);
+    glow.position.set(0, 0.38, 0.21);
     group.add(glow);
   }
 
@@ -629,9 +641,10 @@ export function createCrateMesh(hasBattery = false) {
 /**
  * 8) ピックアップアイテム（ハイパー電池 ／ コイン）メッシュ生成
  * @param {'battery'|'coin'} kind
+ * @param {boolean} [isFloating=false] 空中浮遊電池の場合 true（床面ガイドリングを付与）
  * @returns {THREE.Group}
  */
-export function createPickupMesh(kind = 'coin') {
+export function createPickupMesh(kind = 'coin', isFloating = false) {
   const group = new THREE.Group();
 
   if (kind === 'battery') {
@@ -656,6 +669,26 @@ export function createPickupMesh(kind = 'coin') {
     const cap = new THREE.Mesh(capGeo, capMat);
     cap.position.y = 0.75;
     group.add(cap);
+
+    if (isFloating) {
+      // 空中浮遊ハイパー電池の直下床面ガイドリング（entity.js でボビング逆相殺固定）
+      const guideGeo = getSharedGeometry('battery_guide_ring', () => {
+        const g = new THREE.TorusGeometry(0.26, 0.026, 8, 18);
+        g.rotateX(Math.PI / 2);
+        return g;
+      });
+      const guideMat = getSharedBasicMat('battery_guide_ring_mat', {
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.58
+      });
+      const guideBaseY = -FLOATING_BATTERY_Y_OFFSET + 0.03;
+      const guideRing = new THREE.Mesh(guideGeo, guideMat);
+      guideRing.name = 'battery-guide-ring';
+      guideRing.position.y = guideBaseY;
+      guideRing.userData.baseY = guideBaseY;
+      group.add(guideRing);
+    }
   } else {
     const coinGeo = getSharedGeometry('pickup_coin_cyl', () => {
       const g = new THREE.CylinderGeometry(0.26, 0.26, 0.09, 16);

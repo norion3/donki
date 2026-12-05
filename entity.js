@@ -1,20 +1,20 @@
 /**
  * entity.js
- * @version v1.8 (Stage Ready Grace 0.65s, 100m Rivet Wave Cue, Furnace Patrol Turn, Safe Punch Recoil, Time-Warn SFX & sessionId Reset - Phase 13)
+ * @version v1.9 (Stage 3 Fireball Caps/Floor Limit, 6-Layer Z-Lane Dynamic Separation & Floating Battery Guide-Ring Lock - Phase 9)
  * @changes
- *   - ステージ開始直後の初手猶予（stageRuntime.readyGraceTimer = 0.65 秒）を追加し、猶予中はボーナスタイマー減算・ボス攻撃・缶／火の玉スポーナーを待機（プレイヤー操作は即受付）
- *   - updateRivetsVisual() へ 100m 開始時（0.05〜0.68 秒）の 8 本杭下→上ウェーブ脈動（1.65x）＆シアン小粒子 2 粒ずつのアニメーション誘導（文字ゼロ）を追加
- *   - updateEnemies() へ同フロアのオイル炉中心から 0.72u 手前での自動反転処理を追加（50m 3F / 25m 1F 敵のオイル炉素通りを解消）
- *   - 硬い敵（鉄タル・ジャッキ・火の玉）への通常パンチ弾かれ反動を共通ヘルパー applySafePunchRecoil() で 2.0 へ軽減し、背後 0.45u が島端または杭穴なら 0.6 へ抑制して自爆落下を防止
- *   - updateStageTimers() にて残りボーナス時間が 1000 以下（1000〜100）になった際、sound.playTimeWarn() を鳴らす控えめな警告音を追加
- *   - airJumpOverCount のステージ切替・即リトライ検知を gameState.sessionId 基準へ一本化
+ *   - constants.js から Z_LAYERS をインポートし、タル・エネルギー缶・バウンドジャッキ・巡回敵／トゲ敵・火の玉・ピックアップの基準 Z を 6 層 Z レーンへ統一
+ *   - ゼロアロケーションの同フロア近接判定と expLerp による動的 Z 分離をタル・缶・巡回敵・火の玉へ実装し、2 体・3 重重なりでも鉄骨デッキ内で完全非貫通を維持
+ *   - updateFireballs() にてステージ別火の玉上限（fbCfg.maxCountL1 / fbCfg.maxCountCap）および上層侵入制限（fbCfg.maxFloorIdx）を参照するよう拡張（75m の L1 最大 1 体・L2〜L5 最大 2 体・5F ジャッキ回廊侵入遮断を実現、他面影響ゼロ）
+ *   - updateCratesAndPickups() にて空中浮遊ハイパー電池の床面ガイドリング（battery-guide-ring）の参照キャッシュおよびボビング逆相殺固定を実装
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
 
 import {
+  Z_LAYERS,
   PLAYER_STOMP_VY,
   POWER_UP_DURATION,
+  FLOATING_BATTERY_Y_OFFSET,
   FLOATING_BATTERY_PICKUP_RY,
   FLOATING_BATTERY_BOB_AMP,
   SCORE_VALUES,
@@ -88,8 +88,105 @@ const RIVET_WAVE_TIER_STEP_SEC = 0.13;
 const RIVET_WAVE_PULSE_DUR_SEC = 0.24;
 
 /* ============================================================================
- * 0. 共通ヘルパー（無限湧き 1個体1得点・滞空コンボ・安全パンチ反動）
+ * 0. 共通ヘルパー（同フロア近接 Z 回避・無限湧き 1個体1得点・滞空コンボ・安全パンチ反動）
  * ========================================================================== */
+
+/**
+ * 同フロア上の生存木箱との横方向近接判定（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} threshold
+ * @returns {boolean}
+ */
+function hasSameFloorCrateNear(floorIdx, x, threshold) {
+  const crates = entities.crates;
+  for (let i = 0; i < crates.length; i++) {
+    const cr = crates[i];
+    if (cr.alive && cr.floorIdx === floorIdx && Math.abs(x - cr.x) < threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 同フロア上の生存巡回敵との横方向近接判定（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} threshold
+ * @returns {boolean}
+ */
+function hasSameFloorEnemyNear(floorIdx, x, threshold) {
+  const enemies = entities.enemies;
+  for (let i = 0; i < enemies.length; i++) {
+    const en = enemies[i];
+    if (en.alive && en.floorIdx === floorIdx && Math.abs(x - en.x) < threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 同フロア上を転がる生存タルとの横方向近接判定（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} threshold
+ * @returns {boolean}
+ */
+function hasSameFloorBarrelNear(floorIdx, x, threshold) {
+  const barrels = entities.barrels;
+  for (let i = 0; i < barrels.length; i++) {
+    const b = barrels[i];
+    if (
+      b.alive &&
+      !b.onLadderDrop &&
+      !b.falling &&
+      !b.dropBounce &&
+      b.floorIdx === floorIdx &&
+      Math.abs(x - b.x) < threshold
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 同フロア上を移動する生存エネルギー缶との横方向近接判定（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} threshold
+ * @returns {boolean}
+ */
+function hasSameFloorCanNear(floorIdx, x, threshold) {
+  const cans = entities.cans;
+  for (let i = 0; i < cans.length; i++) {
+    const c = cans[i];
+    if (c.alive && !c.falling && c.floorIdx === floorIdx && Math.abs(x - c.x) < threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 同フロア上を移動する生存火の玉ボットとの横方向近接判定（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} threshold
+ * @returns {boolean}
+ */
+function hasSameFloorFireballNear(floorIdx, x, threshold) {
+  const fireballs = entities.fireballs;
+  for (let i = 0; i < fireballs.length; i++) {
+    const fb = fireballs[i];
+    if (fb.alive && !fb.onLadder && fb.floorIdx === floorIdx && Math.abs(x - fb.x) < threshold) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * 硬い敵（鉄タル・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
@@ -246,7 +343,7 @@ function updateStageTimers(dt, diff, inReadyGrace) {
 }
 
 /* ============================================================================
- * 2. 25m タル更新（転がり・はしご直下落下・オイル炉点火・パンチ/跳躍/接触）
+ * 2. 25m タル更新（転がり・はしご直下落下・オイル炉点火・6層 Z 動的回避・パンチ/跳躍/接触）
  * ========================================================================== */
 
 /**
@@ -385,8 +482,23 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
       continue;
     }
 
-    const targetBarrelZ = b.onLadderDrop ? 1.38 : 0;
-    b.z = expLerp(safeFinite(b.z, 0), targetBarrelZ, 22, dt);
+    // 6層 Z レーン基準＋同フロア近接時の 2 体・3 重非貫通 Z 回避
+    let targetBarrelZ = Z_LAYERS.HAZARD;
+    if (b.onLadderDrop) {
+      targetBarrelZ = Z_LAYERS.BARREL_LADDER;
+    } else if (!b.dropBounce && !b.falling) {
+      const nearCrate = hasSameFloorCrateNear(b.floorIdx, b.x, 0.90);
+      const nearEnemy = hasSameFloorEnemyNear(b.floorIdx, b.x, 0.92);
+      const nearFireball = hasSameFloorFireballNear(b.floorIdx, b.x, 0.88);
+      if (nearCrate && nearFireball) {
+        targetBarrelZ = 0.66;
+      } else if (nearCrate && nearEnemy) {
+        targetBarrelZ = 0.59;
+      } else if (nearEnemy || nearFireball) {
+        targetBarrelZ = 0.38;
+      }
+    }
+    b.z = expLerp(safeFinite(b.z, Z_LAYERS.HAZARD), targetBarrelZ, b.onLadderDrop ? 22 : 18, dt);
     if (b.mesh) b.mesh.position.set(b.x, b.y, b.z);
 
     // 1) パンチとの衝突判定
@@ -449,7 +561,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 3. 50m 反転コンベア ＆ エネルギー缶更新
+ * 3. 50m 反転コンベア ＆ エネルギー缶更新（6層 Z 動的回避対応）
  * ========================================================================== */
 
 /**
@@ -584,8 +696,22 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
       continue;
     }
 
+    // 6層 Z レーン基準＋同フロア近接時の 2 体・3 重非貫通 Z 回避（50m 1F/3F 木箱×敵×缶対応）
+    let targetCanZ = Z_LAYERS.HAZARD;
+    if (!can.falling) {
+      const nearCrate = hasSameFloorCrateNear(can.floorIdx, can.x, 0.85);
+      const nearEnemy = hasSameFloorEnemyNear(can.floorIdx, can.x, 0.85);
+      const nearFireball = hasSameFloorFireballNear(can.floorIdx, can.x, 0.82);
+      if (nearCrate && (nearEnemy || nearFireball)) {
+        targetCanZ = 0.61;
+      } else if (nearEnemy || nearFireball) {
+        targetCanZ = 0.38;
+      }
+    }
+    can.z = expLerp(safeFinite(can.z, Z_LAYERS.HAZARD), targetCanZ, 18, dt);
+
     if (can.mesh) {
-      can.mesh.position.set(can.x, can.y, 0);
+      can.mesh.position.set(can.x, can.y, can.z);
       can.mesh.rotation.y += dt * 3.0;
     }
 
@@ -628,7 +754,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
 }
 
 /* ============================================================================
- * 4. 75m バウンドジャッキ更新（放物線跳躍・右端落下・飛び越え・ハイパー粉砕）
+ * 4. 75m バウンドジャッキ更新（放物線跳躍・右端落下・6層 Z 維持・飛び越え・ハイパー粉砕）
  * ========================================================================== */
 
 /**
@@ -692,8 +818,9 @@ function updateJacks(dt, stageDef, punchBox) {
       }
     }
 
+    jk.z = safeFinite(jk.z, Z_LAYERS.HAZARD);
     if (jk.mesh) {
-      jk.mesh.position.set(jk.x, jk.y, 0);
+      jk.mesh.position.set(jk.x, jk.y, jk.z);
       // 跳躍速度に応じたバネ伸縮アニメーション
       const stretchY = clamp(1.0 + jk.vy * 0.045, 0.72, 1.32);
       jk.mesh.scale.set(1 / Math.sqrt(stretchY), stretchY, 1 / Math.sqrt(stretchY));
@@ -745,11 +872,11 @@ function updateJacks(dt, stageDef, punchBox) {
 }
 
 /* ============================================================================
- * 5. 巡回敵（walker）＆ トゲ敵（spiky）更新
+ * 5. 巡回敵（walker）＆ トゲ敵（spiky）更新（6層 Z 動的回避対応）
  * ========================================================================== */
 
 /**
- * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転付き）
+ * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転＋動的 Z 回避付き）
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -808,8 +935,22 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     }
 
     en.y = getFloorY(fl, en.x);
+
+    // 6層 Z レーン基準＋同フロア近接時の 2 体・3 重非貫通 Z 回避
+    let targetEnemyZ = Z_LAYERS.ENEMY;
+    if (hasSameFloorCrateNear(en.floorIdx, en.x, 0.92)) {
+      targetEnemyZ = 0.00;
+    } else if (hasSameFloorFireballNear(en.floorIdx, en.x, 0.90)) {
+      targetEnemyZ = -0.28;
+    } else if (hasSameFloorCanNear(en.floorIdx, en.x, 0.85)) {
+      targetEnemyZ = -0.26;
+    } else if (hasSameFloorBarrelNear(en.floorIdx, en.x, 0.92)) {
+      targetEnemyZ = -0.22;
+    }
+    en.z = expLerp(safeFinite(en.z, Z_LAYERS.ENEMY), targetEnemyZ, 18, dt);
+
     if (en.mesh) {
-      en.mesh.position.set(en.x, en.y + Math.abs(Math.sin(t * 8.0 + i)) * 0.08, 0);
+      en.mesh.position.set(en.x, en.y + Math.abs(Math.sin(t * 8.0 + i)) * 0.08, en.z);
       en.mesh.rotation.y = en.dir > 0 ? 0.4 : -0.4;
     }
 
@@ -865,7 +1006,7 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 6. 火の玉ボット（Fireball）追跡 AI 更新（はしご昇降・100m 杭穴手前反転）
+ * 6. 火の玉ボット（Fireball）追跡 AI 更新（ステージ別上限/階数制限・6層 Z 動的回避）
  * ========================================================================== */
 
 /**
@@ -877,15 +1018,25 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
  * @param {boolean} inReadyGrace 開始直後 0.65s 初手猶予中か
  */
 function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
-  // 定期補充（開始直後 0.65s 初手猶予中は待機・オイル炉点火専用でないステージで周回上限まで補充）
+  // 定期補充（開始直後 0.65s 初手猶予中は待機・ステージ別上限 maxCountL1 / maxCountCap 対応）
   const fbCfg = stageDef.fireballConfig;
+  let maxFireballs = diff.fireballMax;
+  if (fbCfg) {
+    if (gameState.loop <= 1 && typeof fbCfg.maxCountL1 === 'number') {
+      maxFireballs = Math.min(maxFireballs, fbCfg.maxCountL1);
+    }
+    if (typeof fbCfg.maxCountCap === 'number') {
+      maxFireballs = Math.min(maxFireballs, fbCfg.maxCountCap);
+    }
+  }
+
   if (
     !inReadyGrace &&
     fbCfg &&
     !fbCfg.spawnFromFurnace &&
     Array.isArray(fbCfg.spawnPositions) &&
     fbCfg.spawnPositions.length > 0 &&
-    entities.fireballs.length < diff.fireballMax
+    entities.fireballs.length < maxFireballs
   ) {
     stageRuntime.fireballSpawnTimer -= dt;
     if (stageRuntime.fireballSpawnTimer <= 0) {
@@ -904,6 +1055,8 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
   if (entities.fireballs.length === 0) return;
   const isPower = gameState.powerTimer > 0;
   const simTimeSec = gameState.simTimeSec;
+  const goalFloorIdx = stageDef.heroine ? stageDef.heroine.floorIdx : -1;
+  const maxFbFloor = (fbCfg && typeof fbCfg.maxFloorIdx === 'number') ? fbCfg.maxFloorIdx : Infinity;
 
   for (let i = entities.fireballs.length - 1; i >= 0; i--) {
     const fb = entities.fireballs[i];
@@ -976,8 +1129,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
       }
       fb.y = getFloorY(fl, fb.x);
 
-      // ゴールバルコニー最上階へは登らないようにしつつ、プレイヤー階へ向かうはしごを選択
-      const goalFloorIdx = stageDef.heroine ? stageDef.heroine.floorIdx : -1;
+      // ゴールバルコニー最上階およびステージ別 maxFloorIdx 超過階へは登らないようにしつつ、プレイヤー階へ向かうはしごを選択
       if (fb.ladderCooldown <= 0) {
         const ladders = stageDef.ladders;
         for (let l = 0; l < ladders.length; l++) {
@@ -988,6 +1140,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
           if (
             lad.fromFloor === fb.floorIdx &&
             lad.toFloor !== goalFloorIdx &&
+            lad.toFloor <= maxFbFloor &&
             isLadderConnectedToTop(lad, simTimeSec)
           ) {
             const wantUp = player.y > fb.y + 0.8 ? 0.55 : 0.14;
@@ -1016,8 +1169,25 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
       }
     }
 
-    const targetFbZ = fb.onLadder ? 1.28 : 0;
-    fb.z = expLerp(safeFinite(fb.z, 0), targetFbZ, 22, dt);
+    // 6層 Z レーン基準＋同フロア近接時の 2 体・3 重非貫通 Z 回避
+    let targetFbZ = Z_LAYERS.FIREBALL;
+    if (fb.onLadder) {
+      targetFbZ = Z_LAYERS.FIREBALL_LADDER;
+    } else {
+      const nearCrate = hasSameFloorCrateNear(fb.floorIdx, fb.x, 0.88);
+      const nearHazard =
+        hasSameFloorBarrelNear(fb.floorIdx, fb.x, 0.88) ||
+        hasSameFloorCanNear(fb.floorIdx, fb.x, 0.82);
+      const nearEnemy = hasSameFloorEnemyNear(fb.floorIdx, fb.x, 0.90);
+      if (nearHazard && nearCrate) {
+        targetFbZ = 0.02;
+      } else if (nearHazard) {
+        targetFbZ = -0.28;
+      } else if (nearEnemy) {
+        targetFbZ = 0.38;
+      }
+    }
+    fb.z = expLerp(safeFinite(fb.z, Z_LAYERS.FIREBALL), targetFbZ, fb.onLadder ? 22 : 18, dt);
 
     if (fb.mesh) {
       const phaseSeed = i * 1.73;
@@ -1231,11 +1401,11 @@ function updateCratesAndPickups(dt, punchBox) {
       gameState.hitstopTimer = 0.035;
       spawnParticles(spawnX, spawnY + 0.4, 0, 0xb45309, 14, 5.5);
       addScore(SCORE_VALUES.CRATE_BREAK, spawnX, spawnY + 0.35, `BREAK! +${SCORE_VALUES.CRATE_BREAK}`, 'amber');
-      spawnPickupEntity(kind, spawnX, spawnY);
+      spawnPickupEntity(kind, spawnX, spawnY, false);
     }
   }
 
-  // 2) ピックアップ（ハイパー電池／コイン）
+  // 2) ピックアップ（ハイパー電池／コイン・空中電池床面ガイドリングのボビング逆相殺固定）
   for (let i = entities.pickups.length - 1; i >= 0; i--) {
     const pk = entities.pickups[i];
     if (pk.collected) {
@@ -1248,7 +1418,25 @@ function updateCratesAndPickups(dt, punchBox) {
     if (pk.mesh) {
       pk.mesh.rotation.y += dt * 3.2;
       const bobAmp = isBattery ? FLOATING_BATTERY_BOB_AMP : 0.10;
-      pk.mesh.position.y = pk.y + Math.sin(t * 4.5 + pk.x) * bobAmp;
+      const bobOffset = Math.sin(t * 4.5 + pk.x) * bobAmp;
+      pk.mesh.position.y = pk.y + bobOffset;
+      pk.mesh.position.z = safeFinite(pk.z, Z_LAYERS.PICKUP);
+
+      if (isBattery && pk.isFloating) {
+        if (pk._guideRingRoot !== pk.mesh) {
+          pk._guideRingRoot = pk.mesh;
+          pk._guideRing = pk.mesh.getObjectByName('battery-guide-ring') || null;
+        }
+        if (pk._guideRing) {
+          const baseY = typeof pk._guideRing.userData.baseY === 'number'
+            ? pk._guideRing.userData.baseY
+            : (-FLOATING_BATTERY_Y_OFFSET + 0.03);
+          pk._guideRing.position.y = baseY - bobOffset;
+        }
+      }
+    } else {
+      pk._guideRing = null;
+      pk._guideRingRoot = null;
     }
 
     const pickupRx = isBattery ? 0.65 : 0.72;

@@ -1,8 +1,9 @@
 /**
  * world.js
- * @version v1.7 (Stage-Matched Flat Dark Background Silhouettes - Phase 1)
+ * @version v1.8 (6-Layer Z-Lane Unification Across Spawners, Characters & Floating Battery Guide-Ring Persistence - Phase 5)
  * @changes
- *   - buildStageWorld() の背景ビル用マテリアルを MeshStandardMaterial（固定 0x1e293b）から getSharedBasicMat によるステージ別同系ダークフラットシルエット（25m: 0x162036 / 50m: 0x12243a / 75m: 0x112d2b / 100m: 0x291b11・fog: false）へ変更し、IBL 反射によるシミ状の色ムラとステージ間の色浮きを解消
+ *   - constants.js から Z_LAYERS をインポートし、オイル炉（Z_LAYERS.FURNACE）・全エンティティスポナー（タル／缶／ジャッキ／敵／火の玉／杭／木箱／ピックアップ）・syncInitialCharacterTransforms()・rebuildStageAfterContextRestore() の Z 座標を 6 層 Z レーンへ統一
+ *   - spawnPickupEntity(kind, x, y, isFloating) および populateStageEntities() にて空中ハイパー電池（stageDef.batteries）へ isFloating = true を付与・保持し、床面ガイドリング生成および WebGL コンテキスト復帰時の完全復元に対応
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -13,6 +14,7 @@ import {
   MAX_DPR,
   STAGE_WIDTH_HALF,
   STAGE_BEAM_THICKNESS,
+  Z_LAYERS,
   getLoopDifficulty,
   safeFinite,
   clamp,
@@ -549,14 +551,14 @@ export function updateCharacterAnimations(dt) {
 }
 
 /**
- * ステージ初期配置へプレイヤー・ボス・ヒロインの3Dトランスフォームを即時同期
+ * ステージ初期配置へプレイヤー・ボス・ヒロインの3Dトランスフォームを即時同期（6層 Z レーン統一）
  * @param {object} stageDef
  */
 export function syncInitialCharacterTransforms(stageDef) {
   if (!stageDef) return;
   if (world3D.playerGroup) {
     world3D.playerGroup.visible = true;
-    world3D.playerGroup.position.set(player.x, player.y, 0);
+    world3D.playerGroup.position.set(player.x, player.y, safeFinite(player.z, Z_LAYERS.PLAYER));
     world3D.playerGroup.rotation.set(0, player.facing > 0 ? Math.PI / 2 : -Math.PI / 2, 0);
   }
   if (world3D.playerAura) {
@@ -565,13 +567,13 @@ export function syncInitialCharacterTransforms(stageDef) {
 
   if (world3D.bossGroup) {
     world3D.bossGroup.visible = true;
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, safeFinite(bossCtrl.z, Z_LAYERS.BOSS));
     world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
   }
 
   if (world3D.friendGroup && stageDef.heroine) {
     world3D.friendGroup.visible = true;
-    world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, 0);
+    world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, Z_LAYERS.HEROINE);
     world3D.friendGroup.rotation.set(0, -0.30, 0);
   }
 
@@ -1345,11 +1347,11 @@ export function buildStageWorld(stageDef) {
     }
   }
 
-  // 6) オイル炉（25m 1F左端 ／ 50m 3F中央）
+  // 6) オイル炉（25m 1F左端 ／ 50m 3F中央・Z_LAYERS.FURNACE 基準配置）
   for (let i = 0; i < stageDef.furnaces.length; i++) {
     const fn = stageDef.furnaces[i];
     const fMesh = createFurnaceMesh();
-    fMesh.position.set(fn.x, fn.y, 0);
+    fMesh.position.set(fn.x, fn.y, Z_LAYERS.FURNACE);
     world3D.stageGroup.add(fMesh);
     const flame = fMesh.getObjectByName('furnace-flame');
     if (flame) world3D.furnaceFlames.push(flame);
@@ -1363,7 +1365,7 @@ export function buildStageWorld(stageDef) {
   // 8) ヒロイン足元の光るゴールリング
   if (stageDef.heroine) {
     const ring = createGoalRingMesh();
-    ring.position.set(stageDef.heroine.x, stageDef.heroine.y + 0.06, 0);
+    ring.position.set(stageDef.heroine.x, stageDef.heroine.y + 0.06, Z_LAYERS.HEROINE);
     world3D.stageGroup.add(ring);
     world3D.goalRingMesh = ring;
   }
@@ -1393,7 +1395,7 @@ export function buildStageWorld(stageDef) {
 
 /**
  * WebGL コンテキストロスト復帰専用：進行中の論理配列（entities）を一切消去せず、
- * 地形および生存中全エンティティの 3D メッシュ・100m 抜済み杭プラグ・75m 乗車中リフト・25m 手持ちタルを安全に再構築する
+ * 地形および生存中全エンティティの 3D メッシュ・100m 抜済み杭プラグ・75m 乗車中リフト・25m 手持ちタル・空中電池ガイドリングを安全に再構築する
  */
 export function rebuildStageAfterContextRestore() {
   const stageDef = stageRuntime.stageDef;
@@ -1449,7 +1451,7 @@ export function rebuildStageAfterContextRestore() {
     player.onElevator = null;
   }
 
-  // 5) 生存中エンティティの 3D メッシュのみ再生成して再登録（論理配列は一切変更しない）
+  // 5) 生存中エンティティの 3D メッシュのみ再生成して再登録（論理配列は一切変更しない・Z_LAYERS 準拠）
   for (let i = 0; i < entities.barrels.length; i++) {
     const b = entities.barrels[i];
     if (!b || !b.alive) {
@@ -1457,7 +1459,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createBarrelMesh(b.isIron);
-    mesh.position.set(b.x, b.y, safeFinite(b.z, 0));
+    mesh.position.set(b.x, b.y, safeFinite(b.z, Z_LAYERS.HAZARD));
     world3D.entityGroup.add(mesh);
     b.mesh = mesh;
   }
@@ -1469,7 +1471,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createEnemyMesh(en.type);
-    mesh.position.set(en.x, en.y, 0);
+    mesh.position.set(en.x, en.y, safeFinite(en.z, Z_LAYERS.ENEMY));
     mesh.rotation.y = en.dir > 0 ? 0.4 : -0.4;
     world3D.entityGroup.add(mesh);
     en.mesh = mesh;
@@ -1485,7 +1487,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createFireballMesh();
-    mesh.position.set(fb.x, fb.y, safeFinite(fb.z, 0));
+    mesh.position.set(fb.x, fb.y, safeFinite(fb.z, Z_LAYERS.FIREBALL));
     mesh.rotation.y = fb.dir > 0 ? 0.35 : -0.35;
     world3D.entityGroup.add(mesh);
     fb.mesh = mesh;
@@ -1499,7 +1501,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createEnergyCanMesh();
-    mesh.position.set(can.x, can.y, 0);
+    mesh.position.set(can.x, can.y, safeFinite(can.z, Z_LAYERS.HAZARD));
     world3D.entityGroup.add(mesh);
     can.mesh = mesh;
   }
@@ -1511,7 +1513,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createJackMesh();
-    mesh.position.set(jk.x, jk.y, 0);
+    mesh.position.set(jk.x, jk.y, safeFinite(jk.z, Z_LAYERS.HAZARD));
     world3D.entityGroup.add(mesh);
     jk.mesh = mesh;
   }
@@ -1523,7 +1525,7 @@ export function rebuildStageAfterContextRestore() {
       continue;
     }
     const mesh = createCrateMesh(cr.hasBattery);
-    mesh.position.set(cr.x, cr.y, 0);
+    mesh.position.set(cr.x, cr.y, safeFinite(cr.z, Z_LAYERS.CRATE));
     world3D.entityGroup.add(mesh);
     cr.mesh = mesh;
   }
@@ -1531,13 +1533,19 @@ export function rebuildStageAfterContextRestore() {
   for (let i = 0; i < entities.pickups.length; i++) {
     const pk = entities.pickups[i];
     if (!pk || pk.collected) {
-      if (pk) pk.mesh = null;
+      if (pk) {
+        pk.mesh = null;
+        pk._guideRing = null;
+        pk._guideRingRoot = null;
+      }
       continue;
     }
-    const mesh = createPickupMesh(pk.kind);
-    mesh.position.set(pk.x, pk.y, 0);
+    const mesh = createPickupMesh(pk.kind, Boolean(pk.isFloating));
+    mesh.position.set(pk.x, pk.y, safeFinite(pk.z, Z_LAYERS.PICKUP));
     world3D.entityGroup.add(mesh);
     pk.mesh = mesh;
+    pk._guideRing = null;
+    pk._guideRingRoot = null;
   }
 
   // 6) 100m 杭＆抜済みプラグ・中央崩落状態を完全同期
@@ -1547,7 +1555,7 @@ export function rebuildStageAfterContextRestore() {
     const plugGroup = world3D.rivetPlugMap.get(r.id);
     if (!r.pulled) {
       const mesh = createRivetMesh();
-      mesh.position.set(r.x, r.y, 0);
+      mesh.position.set(r.x, r.y, Z_LAYERS.RIVET);
       world3D.entityGroup.add(mesh);
       r.mesh = mesh;
       if (plugGroup) plugGroup.visible = true;
@@ -1571,14 +1579,14 @@ export function rebuildStageAfterContextRestore() {
 
   // 7) プレイヤー・ボス・ヒロインの現在位置を同期
   if (world3D.playerGroup) {
-    world3D.playerGroup.position.set(player.x, player.y, safeFinite(player.z, 0));
+    world3D.playerGroup.position.set(player.x, player.y, safeFinite(player.z, Z_LAYERS.PLAYER));
   }
   if (world3D.bossGroup) {
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, safeFinite(bossCtrl.z, 0));
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, safeFinite(bossCtrl.z, Z_LAYERS.BOSS));
     world3D.bossGroup.rotation.y = safeFinite(bossCtrl.rotY, 0);
   }
   if (world3D.friendGroup && stageDef.heroine) {
-    world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, 0);
+    world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, Z_LAYERS.HEROINE);
   }
   updateShadowCameraFollow();
 }
@@ -1606,8 +1614,9 @@ export function removeEntityMesh(mesh) {
  */
 export function spawnBarrelEntity(isIron, x, y, vx, vy, floorIdx, dropBounce = true) {
   if (!world3D.entityGroup) return null;
+  const z = Z_LAYERS.HAZARD;
   const mesh = createBarrelMesh(isIron);
-  mesh.position.set(x, y, 0);
+  mesh.position.set(x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
@@ -1615,6 +1624,7 @@ export function spawnBarrelEntity(isIron, x, y, vx, vy, floorIdx, dropBounce = t
     mesh,
     x,
     y,
+    z,
     vx,
     vy,
     floorIdx,
@@ -1636,14 +1646,16 @@ export function spawnEnemyEntity(cfg, stageDef) {
   if (!world3D.entityGroup || !stageDef) return null;
   const fl = stageDef.floors[cfg.floorIdx] || stageDef.floors[0];
   const y = getFloorY(fl, cfg.x);
+  const z = Z_LAYERS.ENEMY;
   const mesh = createEnemyMesh(cfg.type);
-  mesh.position.set(cfg.x, y, 0);
+  mesh.position.set(cfg.x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     floorIdx: cfg.floorIdx,
     x: cfg.x,
     y,
+    z,
     type: cfg.type,
     speed: cfg.speed,
     dir: cfg.dir,
@@ -1662,14 +1674,16 @@ export function spawnFireballEntity(floorIdx, x, stageDef, speedMul = 1.0) {
   const fl = stageDef.floors[floorIdx] || stageDef.floors[0];
   const sx = clamp(safeFinite(x, 0), fl.xMin + 0.4, fl.xMax - 0.4);
   const y = getFloorY(fl, sx);
+  const z = Z_LAYERS.FIREBALL;
   const mesh = createFireballMesh();
-  mesh.position.set(sx, y, 0);
+  mesh.position.set(sx, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     floorIdx,
     x: sx,
     y,
+    z,
     dir: sx >= 0 ? -1 : 1,
     speed: 1.55 * safeFinite(speedMul, 1.0),
     onLadder: null,
@@ -1690,14 +1704,16 @@ export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef) {
   if (!world3D.entityGroup || !stageDef) return null;
   const fl = stageDef.floors[floorIdx] || stageDef.floors[0];
   const y = getFloorY(fl, x);
+  const z = Z_LAYERS.HAZARD;
   const mesh = createEnergyCanMesh();
-  mesh.position.set(x, y, 0);
+  mesh.position.set(x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     floorIdx,
     x,
     y,
+    z,
     vy: 0,
     dir: dir >= 0 ? 1 : -1,
     speed: safeFinite(speed, 2.0),
@@ -1715,14 +1731,16 @@ export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef) {
  */
 export function spawnJackEntity(x, y, vx, vy, floorIdx) {
   if (!world3D.entityGroup) return null;
+  const z = Z_LAYERS.HAZARD;
   const mesh = createJackMesh();
-  mesh.position.set(x, y, 0);
+  mesh.position.set(x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     floorIdx,
     x,
     y,
+    z,
     vx,
     vy,
     dropping: false,
@@ -1740,7 +1758,7 @@ export function spawnJackEntity(x, y, vx, vy, floorIdx) {
 export function spawnRivetEntity(rDef) {
   if (!world3D.entityGroup) return null;
   const mesh = createRivetMesh();
-  mesh.position.set(rDef.x, rDef.y, 0);
+  mesh.position.set(rDef.x, rDef.y, Z_LAYERS.RIVET);
   world3D.entityGroup.add(mesh);
 
   const item = {
@@ -1808,14 +1826,16 @@ export function spawnCrateEntity(cfg, stageDef) {
   if (!world3D.entityGroup || !stageDef) return null;
   const fl = stageDef.floors[cfg.floorIdx] || stageDef.floors[0];
   const y = getFloorY(fl, cfg.x);
+  const z = Z_LAYERS.CRATE;
   const mesh = createCrateMesh(cfg.hasBattery);
-  mesh.position.set(cfg.x, y, 0);
+  mesh.position.set(cfg.x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     floorIdx: cfg.floorIdx,
     x: cfg.x,
     y,
+    z,
     hasBattery: Boolean(cfg.hasBattery),
     alive: true,
     mesh
@@ -1826,17 +1846,25 @@ export function spawnCrateEntity(cfg, stageDef) {
 
 /**
  * コイン／ハイパー電池ピックアップを生成して entities.pickups へ追加
+ * @param {'battery'|'coin'} kind
+ * @param {number} x
+ * @param {number} y
+ * @param {boolean} [isFloating=false] 空中浮遊電池の場合 true
  */
-export function spawnPickupEntity(kind, x, y) {
+export function spawnPickupEntity(kind, x, y, isFloating = false) {
   if (!world3D.entityGroup) return null;
-  const mesh = createPickupMesh(kind);
-  mesh.position.set(x, y, 0);
+  const floating = Boolean(isFloating);
+  const z = Z_LAYERS.PICKUP;
+  const mesh = createPickupMesh(kind, floating);
+  mesh.position.set(x, y, z);
   world3D.entityGroup.add(mesh);
 
   const item = {
     kind,
     x,
     y,
+    z,
+    isFloating: floating,
     collected: false,
     mesh
   };
@@ -1861,12 +1889,12 @@ export function populateStageEntities(stageDef, fireballSpeedMul = 1.0) {
   for (let i = 0; i < stageDef.coins.length; i++) {
     const co = stageDef.coins[i];
     const fl = stageDef.floors[co.floorIdx] || stageDef.floors[0];
-    spawnPickupEntity('coin', co.x, getFloorY(fl, co.x));
+    spawnPickupEntity('coin', co.x, getFloorY(fl, co.x), false);
   }
   if (Array.isArray(stageDef.batteries)) {
     for (let i = 0; i < stageDef.batteries.length; i++) {
       const bt = stageDef.batteries[i];
-      spawnPickupEntity('battery', bt.x, bt.y);
+      spawnPickupEntity('battery', bt.x, bt.y, true);
     }
   }
   for (let i = 0; i < stageDef.rivets.length; i++) {

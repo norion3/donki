@@ -1,9 +1,9 @@
 /**
  * world_state.js
- * @version v1.4 (Rivet Glow Strong-Ref Purge, Stage Ready Grace Timer & Rivet Tremor Timer - Phase 3)
+ * @version v1.5 (Z_LAYERS Initial Depth Sync & Battery Guide-Ring Strong-Ref Purge - Phase 4)
  * @changes
- *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ _glowMesh と _glowMeshRoot を追加
- *   - stageRuntime へステージ開始直後の初手猶予タイマー readyGraceTimer（STAGE_READY_GRACE_SEC = 0.65 秒）および 100m 杭抜き時の中央床微振動演出タイマー rivetTremorTimer を追加し、purgeWorldState() / prepareStageState() で確実に初期化
+ *   - constants.js から Z_LAYERS をインポートし、player / bossCtrl の初期 Z および prepareStageState() の初期値を player.z = Z_LAYERS.PLAYER / bossCtrl.z = Z_LAYERS.BOSS へ統一
+ *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ _guideRing と _guideRingRoot を追加
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -12,6 +12,7 @@ import {
   ENABLE_DEBUG_TOOLS,
   PLAYER_MAX_HP,
   STAGE_READY_GRACE_SEC,
+  Z_LAYERS,
   getLoopDifficulty,
   getStageInitialBonus,
   safeFinite,
@@ -108,7 +109,7 @@ export const gameState = {
 export const player = {
   x: -3.45,
   y: 0,
-  z: 0,
+  z: Z_LAYERS.PLAYER,
   vx: 0,
   vy: 0,
   facing: 1,
@@ -145,7 +146,7 @@ export const bossCtrl = {
   mode: 'barrel_thrower',
   x: -3.55,
   y: 12.6,
-  z: 0,
+  z: Z_LAYERS.BOSS,
   vy: 0,
   dir: 1,
   rotY: Math.PI * 0.42,
@@ -286,7 +287,7 @@ export function clearFloatTextQueue() {
  * ========================================================================== */
 
 /**
- * 配列要素内の強参照（mesh / ladder / lastLadder / shaft / ref / _flameRefs / _glowMesh / _glowMeshRoot 等）を切ってからインプレースで空にする
+ * 配列要素内の強参照（mesh / ladder / lastLadder / shaft / ref / _flameRefs / _glowMesh / _glowMeshRoot / _guideRing / _guideRingRoot 等）を切ってからインプレースで空にする
  * @param {Array<object>} arr
  */
 export function clearArrayInPlace(arr) {
@@ -302,6 +303,8 @@ export function clearArrayInPlace(arr) {
       if ('_flameRefs' in item) item._flameRefs = null;
       if ('_glowMesh' in item) item._glowMesh = null;
       if ('_glowMeshRoot' in item) item._glowMeshRoot = null;
+      if ('_guideRing' in item) item._guideRing = null;
+      if ('_guideRingRoot' in item) item._guideRingRoot = null;
     }
   }
   arr.length = 0;
@@ -324,6 +327,8 @@ export function swapRemoveAt(arr, index) {
     if ('_flameRefs' in removed) removed._flameRefs = null;
     if ('_glowMesh' in removed) removed._glowMesh = null;
     if ('_glowMeshRoot' in removed) removed._glowMeshRoot = null;
+    if ('_guideRing' in removed) removed._guideRing = null;
+    if ('_guideRingRoot' in removed) removed._guideRingRoot = null;
   }
   if (index !== lastIdx) {
     arr[index] = arr[lastIdx];
@@ -558,7 +563,7 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
 
   player.x = sp.x;
   player.y = spawnY;
-  player.z = 0;
+  player.z = Z_LAYERS.PLAYER;
   player.vx = 0;
   player.vy = 0;
   player.facing = sp.facing || 1;
@@ -587,7 +592,7 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   bossCtrl.mode = bDef.mode;
   bossCtrl.x = bDef.x;
   bossCtrl.y = bDef.y;
-  bossCtrl.z = 0;
+  bossCtrl.z = Z_LAYERS.BOSS;
   bossCtrl.vy = 0;
   bossCtrl.dir = 1;
   bossCtrl.rotY = bDef.mode === 'barrel_thrower' || bDef.mode === 'jack_thrower'

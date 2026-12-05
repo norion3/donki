@@ -1,14 +1,15 @@
 /**
  * boss_ai.js
- * @version v1.2 (sessionId-Synced Boss Fall SFX Guard & 100m Boss Stomp Impact SFX - Phase 11)
+ * @version v1.3 (6-Layer Z-Lane Continuity for Barrel Throw, Boss Patrol & 100m Collapse - Phase 7)
  * @changes
- *   - 100m ボス墜落開始音ガード bossFallSoundPlayed を gameState.sessionId 連動で自動リセットする syncBossSession() を追加し、即リトライ／デバッグワープ後の再発火漏れを完全防止
- *   - updateBossCollapseAnim() における 100m ボス 1F 激突時の効果音を sound.playBossStomp()（未定義時 sound.playSmash() フォールバック）へ変更
+ *   - constants.js から Z_LAYERS をインポートし、25m タル投げの grab（z = -0.03 開始 → 0.24）〜 lift（0.24 → Z_LAYERS.HAZARD 終端＋手前アーク +0.22）〜 throw 放出（Z_LAYERS.HAZARD）の Z 補間を完全連続化
+ *   - updateBossPatrol() および updateBossCollapseAnim() のボス Z 座標を Z_LAYERS.BOSS へ統一
  *
  * Tier 3A ボスAIモジュール：全4ステージの巨大ボス行動・100m大墜落演出管理
  */
 
 import {
+  Z_LAYERS,
   clamp,
   lerp,
   safeFinite
@@ -70,6 +71,8 @@ function updateBossBarrelThrower(dt, stageDef, diff) {
   const bossBaseY = bossCtrl.y;
   const stackTopX = -4.56;
   const stackTopY = getFloorY(bossFloor, stackTopX) + 1.05;
+  const stackTopZ = -0.03;
+  const grabEndZ = 0.24;
   const throwTempo = Math.max(0.5, safeFinite(diff && diff.bossThrowTempo, 1.0));
 
   if (bossCtrl.phase === 'idle') {
@@ -88,7 +91,7 @@ function updateBossBarrelThrower(dt, stageDef, diff) {
         bossCtrl.heldMesh = null;
       }
       const held = createBarrelMesh(bossCtrl.nextIsIron);
-      held.position.set(stackTopX, stackTopY, 0.05);
+      held.position.set(stackTopX, stackTopY, stackTopZ);
       held.scale.setScalar(0.85);
       if (world3D.entityGroup) world3D.entityGroup.add(held);
       bossCtrl.heldMesh = held;
@@ -116,7 +119,7 @@ function updateBossBarrelThrower(dt, stageDef, diff) {
       bossCtrl.heldMesh.position.set(
         lerp(stackTopX, targetX, p),
         lerp(stackTopY, targetY, p),
-        lerp(0.05, 0.42, p)
+        lerp(stackTopZ, grabEndZ, p)
       );
       bossCtrl.heldMesh.scale.setScalar(lerp(0.85, 1.0, p));
     }
@@ -135,7 +138,7 @@ function updateBossBarrelThrower(dt, stageDef, diff) {
       bossCtrl.heldMesh.position.set(
         bossBaseX + Math.cos(arcAngle) * radius,
         bossBaseY + 1.1 + Math.sin(p * Math.PI) * 0.48,
-        Math.sin(arcAngle) * 0.45
+        lerp(grabEndZ, Z_LAYERS.HAZARD, p) + Math.sin(p * Math.PI) * 0.22
       );
       bossCtrl.heldMesh.rotation.z -= dt * 3.5 * throwTempo;
     }
@@ -206,11 +209,12 @@ function updateBossPatrol(dt, stageDef, diff) {
   }
 
   bossCtrl.y = getFloorY(fl, bossCtrl.x);
+  bossCtrl.z = Z_LAYERS.BOSS;
   const targetRotY = bossCtrl.dir > 0 ? Math.PI * 0.35 : -Math.PI * 0.35;
   bossCtrl.rotY = expLerpAngle(bossCtrl.rotY, targetRotY, 8, dt);
 
   if (world3D.bossGroup) {
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
     world3D.bossGroup.rotation.y = bossCtrl.rotY;
   }
 }
@@ -285,12 +289,14 @@ export function updateBossCollapseAnim(dt) {
   const safeDt = clamp(safeFinite(dt, 0), 0, 0.05);
   if (!world3D.bossGroup) return;
 
+  bossCtrl.z = Z_LAYERS.BOSS;
+
   if (bossCtrl.collapseDelay > 0) {
     bossFallSoundPlayed = false;
     bossCtrl.collapseDelay = Math.max(0, bossCtrl.collapseDelay - safeDt);
     // 墜落直前のガタガタ震え
     const jitter = Math.sin(gameState.simTimeSec * 45.0) * 0.09;
-    world3D.bossGroup.position.set(bossCtrl.x + jitter, bossCtrl.y, 0);
+    world3D.bossGroup.position.set(bossCtrl.x + jitter, bossCtrl.y, bossCtrl.z);
     return;
   }
 
@@ -327,6 +333,6 @@ export function updateBossCollapseAnim(dt) {
         world3D.bossAnim.play('Death', { loop: THREE.LoopOnce, force: true });
       }
     }
-    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, 0);
+    world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, bossCtrl.z);
   }
 }
