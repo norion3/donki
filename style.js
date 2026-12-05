@@ -1,10 +1,9 @@
 /**
  * style.js
- * @version v1.7 (1.40s Goal Quip, Clear Bonus Tracking Style & Subtle HUD Stage Pulse - Phase 8)
+ * @version v1.8 (Slower Readable Float Timings & Abduction Follow HELP! Style - Phase 2)
  * @changes
- *   - ゴール時ヒロイン祝福台詞 .float-text.is-goal-quip のアニメーション尺を 1.15s → 1.40s へ調整（クリア喜び余韻 1.65s に調和）
- *   - ステージクリアボーナス 3D 追従表示用の .float-text.is-clear-bonus および rtdkClearBonusHold（1.45s）を追加
- *   - ステージ切替時に既存の上段 HUD バッジ #hud-stage を 0.55s さりげなくポップ発光させる .is-stage-pulse および rtdkHudStagePulse を追加
+ *   - 全フローティングテキストおよびハートのアニメーション尺をゆっくり・ホールド長めへ調整（rtdkFloatUp: 1.15s［16%〜68% ホールド維持］ / rtdkClearBonusHold: 1.90s / rtdkGoalQuipHold: 1.85s / rtdkQuipHold: 2.80s / rtdkPanicQuipHold: 1.75s / rtdkClearHeart: 1.95s / rtdkBrokenHeartRoot & HeartSplit: 1.35s）
+ *   - 連れ去られ中のヒロイン追従 HELP! 用スタイル .float-text.is-abduct-help（1.15s・右向き発声ポインター付・後半自然フェードアウト）および rtdkAbductHelpHold キーフレームを追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -147,7 +146,7 @@ html, body {
   text-shadow: 0 2px 5px rgba(0, 0, 0, 0.92), 0 0 8px rgba(0, 0, 0, 0.55);
   transform-origin: center center;
   transform: translate(var(--tx), -50%);
-  animation: rtdkFloatUp 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkFloatUp 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
@@ -178,7 +177,7 @@ html, body {
     1.5px 0 0 rgba(2, 6, 23, 0.92),
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 9px rgba(0, 0, 0, 0.94);
-  animation: rtdkClearBonusHold 1.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkClearBonusHold 1.90s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .float-text.is-quip {
@@ -190,20 +189,37 @@ html, body {
     1.5px 0 0 rgba(2, 6, 23, 0.92),
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 9px rgba(0, 0, 0, 0.94);
-  animation: rtdkQuipHold 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkQuipHold 2.80s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.float-text.is-quip.align-left {
+.float-text.is-abduct-help {
+  font-size: 19px;
+  letter-spacing: 0.03em;
+  color: #fbcfe8;
+  text-shadow:
+    0 2px 0 rgba(2, 6, 23, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.92),
+    1.5px 0 0 rgba(2, 6, 23, 0.92),
+    -1.5px 0 0 rgba(2, 6, 23, 0.92),
+    0 3px 9px rgba(0, 0, 0, 0.94);
+  animation: rtdkAbductHelpHold 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.float-text.is-quip.align-left,
+.float-text.is-abduct-help.align-left {
   padding-left: 9px;
 }
 
-.float-text.is-quip.align-right {
+.float-text.is-quip.align-right,
+.float-text.is-abduct-help.align-right {
   padding-right: 9px;
 }
 
 /* 極小発声ポインター（外側アンカー時のみキャラ方向を控えめに示す） */
 .float-text.is-quip.align-left::before,
-.float-text.is-quip.align-right::before {
+.float-text.is-quip.align-right::before,
+.float-text.is-abduct-help.align-left::before,
+.float-text.is-abduct-help.align-right::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -213,14 +229,16 @@ html, body {
   filter: drop-shadow(0 1px 1px rgba(2, 6, 23, 0.95));
 }
 
-.float-text.is-quip.align-left::before {
+.float-text.is-quip.align-left::before,
+.float-text.is-abduct-help.align-left::before {
   left: 0;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
   border-right: 6px solid currentColor;
 }
 
-.float-text.is-quip.align-right::before {
+.float-text.is-quip.align-right::before,
+.float-text.is-abduct-help.align-right::before {
   right: 0;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
@@ -236,7 +254,7 @@ html, body {
     1.5px 0 0 rgba(2, 6, 23, 0.92),
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 10px rgba(0, 0, 0, 0.95);
-  animation: rtdkGoalQuipHold 1.40s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkGoalQuipHold 1.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .float-text.is-panic-quip {
@@ -249,7 +267,7 @@ html, body {
     1.5px 0 0 rgba(2, 6, 23, 0.95),
     -1.5px 0 0 rgba(2, 6, 23, 0.95),
     0 3px 10px rgba(0, 0, 0, 0.95);
-  animation: rtdkPanicQuipHold 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkPanicQuipHold 1.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* 1文字可変アーケードタイポグラフィ（HELP! クレッシェンド／ボス擬音／祝福ウェーブ／空白保証） */
@@ -292,7 +310,7 @@ html, body {
   height: 34px;
   transform: translate(-50%, -62%);
   filter: drop-shadow(0 2px 6px rgba(244, 114, 182, 0.72)) drop-shadow(0 0 2px rgba(2, 6, 23, 0.95));
-  animation: rtdkClearHeart 1.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: rtdkClearHeart 1.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
 }
 
@@ -314,7 +332,7 @@ html, body {
   height: 34px;
   transform: translate(-50%, -62%);
   filter: drop-shadow(0 2px 6px rgba(251, 113, 133, 0.72)) drop-shadow(0 0 2px rgba(2, 6, 23, 0.95));
-  animation: rtdkBrokenHeartRoot 1.15s ease-out forwards;
+  animation: rtdkBrokenHeartRoot 1.35s ease-out forwards;
   will-change: transform, opacity;
 }
 
@@ -330,51 +348,61 @@ html, body {
 
 .float-broken-heart .heart-half-l {
   transform-origin: 45% 60%;
-  animation: rtdkHeartSplitLeft 1.15s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation: rtdkHeartSplitLeft 1.35s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
 }
 
 .float-broken-heart .heart-half-r {
   transform-origin: 55% 60%;
-  animation: rtdkHeartSplitRight 1.15s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  animation: rtdkHeartSplitRight 1.35s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
 }
 
 @keyframes rtdkFloatUp {
-  0%   { opacity: 0; transform: translate(var(--tx, -50%), -25%) scale(0.65); }
-  18%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
-  100% { opacity: 0; transform: translate(var(--tx, -50%), -165%) scale(0.96); }
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -25%) scale(0.68); }
+  16%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.10); }
+  26%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
+  68%  { opacity: 1; transform: translate(var(--tx, -50%), -98%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -152%) scale(0.96); }
 }
 
 @keyframes rtdkClearBonusHold {
   0%   { opacity: 0; transform: translate(var(--tx, -50%), -20%) scale(0.64); }
-  14%  { opacity: 1; transform: translate(var(--tx, -50%), -60%) scale(1.12); }
-  24%  { opacity: 1; transform: translate(var(--tx, -50%), -56%) scale(1.0); }
-  78%  { opacity: 1; transform: translate(var(--tx, -50%), -68%) scale(1.0); }
+  12%  { opacity: 1; transform: translate(var(--tx, -50%), -60%) scale(1.12); }
+  20%  { opacity: 1; transform: translate(var(--tx, -50%), -56%) scale(1.0); }
+  80%  { opacity: 1; transform: translate(var(--tx, -50%), -68%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -94%) scale(0.95); }
 }
 
 @keyframes rtdkQuipHold {
   0%   { opacity: 0; transform: translate(var(--tx, -50%), -28%) scale(0.62); }
-  9%   { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
-  14%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
-  84%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
+  8%   { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
+  13%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
+  85%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -88%) scale(0.95); }
+}
+
+@keyframes rtdkAbductHelpHold {
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -24%) scale(0.62); }
+  12%  { opacity: 1; transform: translate(var(--tx, -50%), -56%) scale(1.14); }
+  22%  { opacity: 1; transform: translate(var(--tx, -50%), -50%) scale(1.0); }
+  68%  { opacity: 1; transform: translate(var(--tx, -50%), -54%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -68%) scale(0.94); }
 }
 
 @keyframes rtdkGoalQuipHold {
   0%   { opacity: 0; transform: translate(var(--tx, -50%), -24%) scale(0.60); }
-  14%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.14); }
-  24%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
-  78%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
+  12%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.14); }
+  20%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
+  80%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -84%) scale(0.95); }
 }
 
 @keyframes rtdkPanicQuipHold {
   0%   { opacity: 0; transform: translate(var(--tx, -50%), -32%) scale(0.64); }
-  10%  { opacity: 1; transform: translate(calc(var(--tx, -50%) - 4px), -62%) scale(1.16); }
-  18%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 4px), -58%) scale(1.06); }
-  26%  { opacity: 1; transform: translate(calc(var(--tx, -50%) - 3px), -60%) scale(1.02); }
-  34%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 2px), -60%) scale(1.0); }
-  80%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
+  8%   { opacity: 1; transform: translate(calc(var(--tx, -50%) - 4px), -62%) scale(1.16); }
+  14%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 4px), -58%) scale(1.06); }
+  20%  { opacity: 1; transform: translate(calc(var(--tx, -50%) - 3px), -60%) scale(1.02); }
+  26%  { opacity: 1; transform: translate(calc(var(--tx, -50%) + 2px), -60%) scale(1.0); }
+  82%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -84%) scale(0.94); }
 }
 

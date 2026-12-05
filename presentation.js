@@ -1,10 +1,11 @@
 /**
  * presentation.js
- * @version v1.5 (Sitting Carry Pose, Centroid-Compensated Left-Side Hold & 3-Axis Struggle Wiggle - Phase 1)
+ * @version v1.6 (4-Tier Clear Text Alignment, 4-Beat Step Climb, Friend-Follow Abduction HELP! & Player Step-Forward - Phase 5)
  * @changes
- *   - 25m / 50m / 75m ステージクリア時の捕獲瞬間（2.25s）のヒロインモーションを Running から Sitting（LoopOnce, timeScale: 1.35, fade: 0.08・フォールバック Idle）へ変更し、両膝を折り腕をすくめた抱えられ専用ポーズへ刷新
- *   - Sitting の重心ズレを逆補正した左脇抱えオフセット（Sitting 適用時 (-0.49, +1.22, +0.70)／フォールバック時 (-0.42, +1.16, +0.56)）と傾き rotZ = +1.05 rad へ更新
- *   - 捕獲時の放物線リフトアーク（+0.18u, 0.35s）、wiggleRamp（0.18s）付き 3 軸イヤイヤ抵抗揺れ（rotY ±0.22 / rotZ ±0.09 / rotX ±0.07・1.8〜2.4Hz）、ハシゴ 4 拍連動バウンド（+0.045u）、および Phase 4 の全軸 expLerp 連続追従を実装
+ *   - ステージクリア時の 4 要素の縦位置を SE 基準完全非重複レイアウトへ整列（ハート hr.y + 0.32 / ゴール祝福台詞 hr.y + 0.74 / OH NO! (targetPX - 0.10, hr.y + 0.48)）
+ *   - Phase 4 巨体用 2 本脱出ハシゴ登り軌道を 4 拍ステップ波付き単調増加カーブ (0.22v + 0.78v^2 - 0.008 * sin(8πv)) * 6.4 へ更新し、前半どっしり・後半しっかり退出する連れ去り感を強化
+ *   - 2.75s にヒロイン左顔横 (fg.x - 0.36, fg.y - 0.44) から追従 HELP!（abducthelp）と sound.playHelpCall() を 1 回発火し、登り 4 拍ごとにヒロイン頭上へピンク＆白の焦り小粒子 2 粒を放出
+ *   - 2.85s 以降のバルコニー自機へ +0.22u 一歩踏み出しつつ見上げる（rotY = 0.58）演技を追加
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -164,12 +165,14 @@ const CLEAR_LIFT_ARC_HEIGHT = 0.18;
 const CLEAR_WIGGLE_START_SEC = 2.42;
 const CLEAR_WIGGLE_RAMP_SEC = 0.18;
 const CLEAR_TURN_START_SEC = 2.50;
+const CLEAR_ABDUCT_HELP_SEC = 2.75;
 const CLEAR_CLIMB_START_SEC = 2.85;
 const CLEAR_CLIMB_DUR_SEC = 1.20;
 const CLEAR_CLIMB_END_SEC = CLEAR_CLIMB_START_SEC + CLEAR_CLIMB_DUR_SEC; // 4.05s
 const CLEAR_CLIMB_SOUND_INTERVAL_SEC = 0.30;
 const CLEAR_CLIMB_BOUNCE_AMP = 0.045;
 const CLEAR_LADDER_BOSS_Z = -0.18;
+const CLEAR_PLAYER_STEP_X = 0.22;
 
 /** 拉致時のヒロイン左脇・Sitting 抱えられ姿勢オフセット＆3軸イヤイヤ抵抗揺れ定数（重心逆補正・3D非重複） */
 const CLEAR_CARRY_OFFSET_X = -0.49;
@@ -246,6 +249,7 @@ const stageClearState = {
   climbAnimStarted: false,
   climbSoundTimer: 0,
   climbSoundCount: 0,
+  abductHelpSent: false,
   abductHidden: false
 };
 
@@ -303,6 +307,7 @@ function resetTransientStates() {
   stageClearState.climbAnimStarted = false;
   stageClearState.climbSoundTimer = 0;
   stageClearState.climbSoundCount = 0;
+  stageClearState.abductHelpSent = false;
   stageClearState.abductHidden = false;
 
   introState.active = false;
@@ -535,7 +540,7 @@ export function scheduleHeroineGoalQuip(delaySec = 0.10) {
 }
 
 /**
- * ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央へ自前 SVG ハートを表示予約する
+ * ステージクリアおよび 100m 6F 合流着地時にプレイヤー＆ヒロイン頭上中央（hr.y + 0.32）へ自前 SVG ハートを表示予約する
  * @param {object|null} [stageDef]
  * @param {boolean} [holdForBreak=false] true でボス急襲まで静止待機（clearhearthold）
  */
@@ -548,13 +553,13 @@ export function spawnClearHeart(stageDef = stageRuntime.stageDef, holdForBreak =
   const targetPX = safeFinite(hr.clearPlayerX, hr.x - 0.85);
   const targetFX = safeFinite(hr.clearFriendX, hr.x + 0.25);
   const midX = (targetPX + targetFX) * 0.5;
-  const heartY = safeFinite(hr.y, 14.85) + 0.35;
+  const heartY = safeFinite(hr.y, 14.85) + 0.32;
 
   enqueueFloatText(midX, heartY, 'HEART', holdForBreak ? 'clearhearthold' : 'clearheart');
 }
 
 /**
- * 予約中のヒロイン英語メッセージを時間更新し、到達時に 2 人の頭上中央（midX, hr.y + 0.90）へ表示
+ * 予約中のヒロイン英語メッセージを時間更新し、到達時に 2 人の頭上中央（midX, hr.y + 0.74）へ表示
  * @param {number} dt 秒
  */
 function updateHeroineGoalQuip(dt) {
@@ -573,7 +578,7 @@ function updateHeroineGoalQuip(dt) {
   const targetPX = safeFinite(hr.clearPlayerX, hr.x - 0.85);
   const targetFX = safeFinite(hr.clearFriendX, hr.x + 0.25);
   const midX = (targetPX + targetFX) * 0.5;
-  const qy = safeFinite(hr.y, 14.85) + 0.90;
+  const qy = safeFinite(hr.y, 14.85) + 0.74;
   enqueueFloatText(midX, qy, phrase, 'goalpink');
 }
 
@@ -1038,6 +1043,7 @@ export function initStageClearSequence(stageDef = stageRuntime.stageDef) {
   stageClearState.climbAnimStarted = false;
   stageClearState.climbSoundTimer = 0;
   stageClearState.climbSoundCount = 0;
+  stageClearState.abductHelpSent = false;
   stageClearState.abductHidden = false;
 
   const targetFX = hr ? safeFinite(hr.clearFriendX, hr.x + 0.25) : 0.85;
@@ -1179,7 +1185,7 @@ export function updatePlayerGameOverAnim(dt) {
 
 /**
  * 25m / 50m / 75m ステージクリア演出更新（計 4.45 秒）
- * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆Sitting左脇抱え・体勢転換 → 2.85〜4.05s 2本ハシゴ登り → 4.05〜4.45s 見送り余韻）
+ * （0.00〜1.65s 喜びダンス → 1.65〜2.25s ボス急襲 → 2.25〜2.85s ハート割れ＆Sitting左脇抱え・体勢転換＆2.75s HELP! → 2.85〜4.05s 2本ハシゴ4拍ステップ登り → 4.05〜4.45s 見送り余韻）
  * @param {number} dt 秒
  */
 export function updatePlayerStageClearAnim(dt) {
@@ -1202,6 +1208,7 @@ export function updatePlayerStageClearAnim(dt) {
     stageClearState.climbAnimStarted = false;
     stageClearState.climbSoundTimer = 0;
     stageClearState.climbSoundCount = 0;
+    stageClearState.abductHelpSent = false;
     stageClearState.abductHidden = false;
     stageClearState.bossTargetX = resolveBossClearTargetX(stageDef, targetFX);
     stageClearState.bossTargetY = safeFinite(hr.y, 14.85);
@@ -1216,8 +1223,10 @@ export function updatePlayerStageClearAnim(dt) {
   stageClearState.elapsed += safeDt;
   const elapsed = stageClearState.elapsed;
 
-  // プレイヤーは常にバルコニー上で所定位置へ整列
-  player.x = expLerp(player.x, targetPX, 7, safeDt);
+  // プレイヤーはバルコニー上で所定位置へ整列し、2.85s 以降は +0.22u 一歩踏み出して見上げる
+  const isPlayerStepping = stageClearState.phase === 'abduct' && elapsed >= CLEAR_CLIMB_START_SEC;
+  const desiredPX = isPlayerStepping ? targetPX + CLEAR_PLAYER_STEP_X : targetPX;
+  player.x = expLerp(player.x, desiredPX, isPlayerStepping ? 5.5 : 7, safeDt);
   player.y = expLerp(player.y, hr.y, 10, safeDt);
   world3D.playerGroup.position.set(
     player.x,
@@ -1298,6 +1307,7 @@ export function updatePlayerStageClearAnim(dt) {
       stageClearState.climbAnimStarted = false;
       stageClearState.climbSoundTimer = 0;
       stageClearState.climbSoundCount = 0;
+      stageClearState.abductHelpSent = false;
       stageClearState.abductHidden = false;
 
       bossCtrl.x = stageClearState.bossTargetX;
@@ -1323,8 +1333,8 @@ export function updatePlayerStageClearAnim(dt) {
       resetGoalGestureSequence();
       resetHeroineGoalQuip();
 
-      enqueueFloatText(midX, hr.y + 0.35, 'BROKEN', 'brokenheart');
-      enqueueFloatText(targetPX, hr.y + 0.84, 'OH NO!', 'panicquip');
+      enqueueFloatText(midX, hr.y + 0.32, 'BROKEN', 'brokenheart');
+      enqueueFloatText(targetPX - 0.10, hr.y + 0.48, 'OH NO!', 'panicquip');
 
       if (world3D.playerAnim) {
         const shockClip = hasAnimClip(world3D.playerAnim, 'No') ? 'No' : 'Idle';
@@ -1349,7 +1359,12 @@ export function updatePlayerStageClearAnim(dt) {
   // --------------------------------------------------------------------------
   // Phase 3: 掴み上げリフトアーク＆左脇 Sitting 抱え＆体勢転換（2.25〜2.85秒）
   // --------------------------------------------------------------------------
-  world3D.playerGroup.rotation.y = expLerpAngle(world3D.playerGroup.rotation.y, 0.42, 10, safeDt);
+  world3D.playerGroup.rotation.y = expLerpAngle(
+    world3D.playerGroup.rotation.y,
+    isPlayerStepping ? 0.58 : 0.42,
+    isPlayerStepping ? 8 : 10,
+    safeDt
+  );
 
   const useSitCarry = Boolean(world3D.friendAnim && hasAnimClip(world3D.friendAnim, 'Sitting'));
   const carryOffX = useSitCarry ? CLEAR_CARRY_OFFSET_X : CLEAR_CARRY_FALLBACK_OFFSET_X;
@@ -1390,11 +1405,21 @@ export function updatePlayerStageClearAnim(dt) {
     world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, wiggleX, 14, safeDt);
     world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y + wiggleY, 12, safeDt);
     world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 12, safeDt);
+
+    // 2.75s：ヒロイン左顔横から追従 HELP!（abducthelp）＋ 8bit 助け呼び音を発火
+    if (!stageClearState.abductHelpSent && elapsed >= CLEAR_ABDUCT_HELP_SEC) {
+      stageClearState.abductHelpSent = true;
+      const fg = world3D.friendGroup.position;
+      enqueueFloatText(fg.x - 0.36, fg.y - 0.44, 'HELP!', 'abducthelp');
+      if (typeof sound.playHelpCall === 'function') {
+        sound.playHelpCall();
+      }
+    }
     return;
   }
 
   // --------------------------------------------------------------------------
-  // Phase 4: 巨体用 2 本脱出ハシゴ登り（2.85〜4.05秒：昇降重音 4 拍＋4拍バウンド）
+  // Phase 4: 巨体用 2 本脱出ハシゴ登り（2.85〜4.05秒：4拍ステップ波＋昇降重音＆焦り小粒子）
   // --------------------------------------------------------------------------
   if (elapsed < CLEAR_CLIMB_END_SEC) {
     if (!stageClearState.climbAnimStarted) {
@@ -1407,20 +1432,9 @@ export function updatePlayerStageClearAnim(dt) {
       }
     }
 
-    // 巨体 2 本ハシゴ昇降重音（0.30 秒刻み・最大 4 拍）
-    stageClearState.climbSoundTimer -= safeDt;
-    if (stageClearState.climbSoundCount < 4 && stageClearState.climbSoundTimer <= 0) {
-      stageClearState.climbSoundCount += 1;
-      stageClearState.climbSoundTimer = CLEAR_CLIMB_SOUND_INTERVAL_SEC;
-      if (typeof sound.playBossClimb === 'function') {
-        sound.playBossClimb();
-      } else {
-        sound.playStep(true);
-      }
-    }
-
     const v = clamp((elapsed - CLEAR_CLIMB_START_SEC) / CLEAR_CLIMB_DUR_SEC, 0, 1);
-    const climbY = stageClearState.bossTargetY + (v * 0.60 + v * v * 0.40) * 6.6;
+    const climbProgress = v * 0.22 + v * v * 0.78 - 0.008 * Math.sin(v * Math.PI * 8.0);
+    const climbY = stageClearState.bossTargetY + climbProgress * 6.4;
     const swayX = Math.sin(v * Math.PI * 4.0) * 0.08;
     const climbBounceY = Math.abs(Math.sin(v * Math.PI * 4.0)) * CLEAR_CLIMB_BOUNCE_AMP;
 
@@ -1442,6 +1456,31 @@ export function updatePlayerStageClearAnim(dt) {
     world3D.friendGroup.rotation.x = expLerp(world3D.friendGroup.rotation.x, wiggleX, 14, safeDt);
     world3D.friendGroup.rotation.y = expLerpAngle(world3D.friendGroup.rotation.y, CLEAR_CARRY_ROT_Y + wiggleY, 14, safeDt);
     world3D.friendGroup.rotation.z = expLerp(world3D.friendGroup.rotation.z, CLEAR_CARRY_ROT_Z + wiggleZ, 14, safeDt);
+
+    // 万一フレーム飛びで Phase 3 の 2.75s を跨いだ場合の安全フォールバック発火
+    if (!stageClearState.abductHelpSent) {
+      stageClearState.abductHelpSent = true;
+      const fg = world3D.friendGroup.position;
+      enqueueFloatText(fg.x - 0.36, fg.y - 0.44, 'HELP!', 'abducthelp');
+      if (typeof sound.playHelpCall === 'function') {
+        sound.playHelpCall();
+      }
+    }
+
+    // 巨体 2 本ハシゴ昇降重音（0.30 秒刻み・最大 4 拍）＋ ヒロイン頭上へ焦り小粒子 2 粒
+    stageClearState.climbSoundTimer -= safeDt;
+    if (stageClearState.climbSoundCount < 4 && stageClearState.climbSoundTimer <= 0) {
+      stageClearState.climbSoundCount += 1;
+      stageClearState.climbSoundTimer = CLEAR_CLIMB_SOUND_INTERVAL_SEC;
+      if (typeof sound.playBossClimb === 'function') {
+        sound.playBossClimb();
+      } else {
+        sound.playStep(true);
+      }
+      const fg = world3D.friendGroup.position;
+      spawnParticles(fg.x - 0.32, fg.y + 0.48, fg.z + 0.08, 0xf472b6, 1, 2.6);
+      spawnParticles(fg.x - 0.32, fg.y + 0.48, fg.z + 0.08, 0xffffff, 1, 2.8);
+    }
     return;
   }
 

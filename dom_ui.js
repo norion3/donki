@@ -1,11 +1,11 @@
 /**
  * dom_ui.js
- * @version v1.8 (3-Pass Float Batching, Guaranteed Float Cleanup, Clear Bonus Tracking & HUD Stage Pulse - Phase 9)
+ * @version v1.9 (Slow Float Cleanup Sync, Friend-Follow Abduction HELP!, Residual Quip Clear & Score Y-Stacking - Phase 3)
  * @changes
- *   - floatCleanupMap を導入し、clearFloatTexts() および同時表示数上限（MAX_ACTIVE_FLOAT_NODES）超過時の古い要素間引きで各要素の cleanup()（fallbackTimerId 解除含む）を確実に呼び出すよう修正
- *   - flushFloatTextQueue() を「①生成＆一括 appendChild → ②一括 offsetWidth 計測 → ③一括座標書込＆登録」の 3 パスバッチ化へ刷新し、複数同時生成時の強制同期リフローを 1 回へ削減
- *   - clearhearthold の保護タイマーを 3200ms → 5000ms へ延長、goalpink を style.js v1.7（1.40s）に合わせて 1450ms へ同期、クリアボーナス 3D 追従用の clearbonus / nodmgbonus（1500ms）を追加
- *   - updateHUD() にてステージ表記が切り替わった瞬間のみ既存 #hud-stage へ .is-stage-pulse（0.55s ポップ発光）を適用するさりげない面切替フィードバックを追加
+ *   - 全フローティングトーンの cleanupMs を style.js v1.8 のゆっくり尺へ同期（通常スコア 1220ms / clearbonus・nodmgbonus 1960ms / goalpink 1920ms / quippink・quiprose 2860ms / panicquip 1820ms / clearheart 2020ms / brokenheart 1420ms / clearhearthold 5000ms維持）
+ *   - 連れ去られ追従 HELP! 用の abducthelp トーン（align-right・cleanupMs 1220ms）および follow: 'friend'（world3D.friendGroup 追従・非表示および HUD 下端到達時の自動非表示）を追加
+ *   - clearheart / clearhearthold 生成時に残留中のプレイ中台詞（.is-quip）を自動クリアするガードを追加
+ *   - 非追従スコア表示に対して近接 Y 自動スタッキング（X差<52px かつ Y差<22px・直近 650ms・最大 2 段 -22px・minY クランプ付）を追加
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -217,14 +217,22 @@ const floatCleanupMap = new Map();
 /** flushFloatTextQueue() の 3 パスバッチ処理用再利用配列（毎フレーム生成ゼロ） */
 const pendingFloatBatch = [];
 
+/** 非追従スコア表示の近接 Y 自動スタッキング用直近履歴（直近 650ms） */
+const recentScoreFloats = [];
+
 /** 25m / 50m / 75m クリア時の待機中ハート参照（brokenheart 到着時にその場差し替え） */
 let activeHoldHeartEntry = null;
 
-/** ゼロアロケーション投影用ワークバッファ */
+/** ゼロアロケーション投影用ワークバッファ ＆ フローティング配置定数 */
 const _floatProjOut = { x: 0, y: 0, visible: false };
 const MAX_ACTIVE_FLOAT_NODES = 20;
 const FLOAT_SCREEN_PAD_X = 10;
 const FLOAT_MAX_SCALE_GUARD = 1.16;
+const SCORE_STACK_WINDOW_MS = 650;
+const SCORE_STACK_DX_PX = 52;
+const SCORE_STACK_DY_PX = 22;
+const SCORE_STACK_STEP_PX = 22;
+const SCORE_STACK_MAX_LEVEL = 2;
 
 /* ============================================================================
  * 3. 自律 DOM マウント（mountDOM：main.js 冒頭で injectStyles() 直後に同期実行）
@@ -1141,10 +1149,13 @@ function applyClampedFloatPosition(target, rawX, rawY, visible) {
 }
 
 /**
- * 滞在型フローティング要素（台詞・クリアボーナス・ハート・follow:'boss'）の画面座標を毎描画フレーム再投影追従
+ * 滞在型フローティング要素（台詞・クリアボーナス・ハート・follow:'boss' / follow:'friend'）の画面座標を毎描画フレーム再投影追従
  * @param {HTMLElement} layer
  */
 function updateTrackedFloatPositions(layer) {
+  const topOcc = safeFinite(viewportState.topOccPx, 82);
+  const friendHideTopY = Math.max(42, topOcc + 18);
+
   for (let i = activeTrackedFloats.length - 1; i >= 0; i--) {
     const entry = activeTrackedFloats[i];
     if (!entry || !entry.el || entry.el.parentNode !== layer) {
@@ -1162,16 +1173,73 @@ function updateTrackedFloatPositions(layer) {
     if (entry.follow === 'boss') {
       wx = safeFinite(bossCtrl.x, 0) + entry.offsetX;
       wy = safeFinite(bossCtrl.y, 11.9) + entry.offsetY;
+    } else if (entry.follow === 'friend') {
+      const fg = world3D.friendGroup;
+      if (!fg || !fg.visible) {
+        applyClampedFloatPosition(entry, 0, 0, false);
+        continue;
+      }
+      wx = safeFinite(fg.position.x, 0) + entry.offsetX;
+      wy = safeFinite(fg.position.y, 14.85) + entry.offsetY;
     }
 
     const proj = projectWorldToScreen(wx, wy, entry.wz, _floatProjOut);
-    applyClampedFloatPosition(entry, proj.x, proj.y, proj.visible);
+    const isVisible = entry.follow === 'friend'
+      ? (proj.visible && proj.y >= friendHideTopY)
+      : proj.visible;
+    applyClampedFloatPosition(entry, proj.x, proj.y, isVisible);
   }
 }
 
 /**
+ * 残留中のプレイ中台詞（.is-quip）をすべて安全クリアする（ゴール演出開始時の文字被り防止）
+ */
+function clearResidualAmbientQuips() {
+  for (let i = activeTrackedFloats.length - 1; i >= 0; i--) {
+    const entry = activeTrackedFloats[i];
+    if (entry && entry.el && entry.el.classList.contains('is-quip') && typeof entry.cleanup === 'function') {
+      entry.cleanup();
+    }
+  }
+}
+
+/**
+ * 非追従スコア表示の近接 Y 自動スタッキング座標（最大 2 段 -22px）を算出
+ * @param {number} rawX
+ * @param {number} rawY
+ * @param {number} nowMs
+ * @returns {number}
+ */
+function resolveStackedScoreY(rawX, rawY, nowMs) {
+  for (let i = recentScoreFloats.length - 1; i >= 0; i--) {
+    if (nowMs - recentScoreFloats[i].createdAt > SCORE_STACK_WINDOW_MS) {
+      recentScoreFloats.splice(i, 1);
+    }
+  }
+
+  let stackedY = rawY;
+  for (let level = 0; level < SCORE_STACK_MAX_LEVEL; level++) {
+    let collided = false;
+    for (let i = 0; i < recentScoreFloats.length; i++) {
+      const r = recentScoreFloats[i];
+      if (
+        Math.abs(r.x - rawX) < SCORE_STACK_DX_PX &&
+        Math.abs(r.y - stackedY) < SCORE_STACK_DY_PX
+      ) {
+        collided = true;
+        break;
+      }
+    }
+    if (!collided) break;
+    stackedY -= SCORE_STACK_STEP_PX;
+  }
+
+  return stackedY;
+}
+
+/**
  * Tier 3 が pendingFloatTextQueue へ予約したフローティング要素を 3 パスバッチで生成・描画し、
- * 滞在型ノード（台詞・クリアボーナス・クリアハート・割れハート）の3D座標追従を毎描画フレーム更新する
+ * 滞在型ノード（台詞・クリアボーナス・クリアハート・割れハート・拉致追従HELP!）の3D座標追従を毎描画フレーム更新する
  */
 export function flushFloatTextQueue() {
   const layer = uiRefs.floatLayer;
@@ -1183,7 +1251,7 @@ export function flushFloatTextQueue() {
     return;
   }
 
-  // 既存の滞在型ノードをカメラズーム・移動・巡回ボスへ毎描画フレーム追従させる
+  // 既存の滞在型ノードをカメラズーム・移動・巡回ボス・ヒロインへ毎描画フレーム追従させる
   if (activeTrackedFloats.length > 0) {
     updateTrackedFloatPositions(layer);
   }
@@ -1191,6 +1259,9 @@ export function flushFloatTextQueue() {
   if (count <= 0) return;
 
   pendingFloatBatch.length = 0;
+  const nowMs = Date.now();
+  const topOcc = safeFinite(viewportState.topOccPx, 82);
+  const friendHideTopY = Math.max(42, topOcc + 18);
 
   // --- Pass 1: 全要素の生成・上限間引き（cleanup 経由）・一括 appendChild ---
   for (let i = 0; i < count; i++) {
@@ -1203,6 +1274,11 @@ export function flushFloatTextQueue() {
       rawTone === 'clearhearthold' ||
       rawTone === 'brokenheart';
     if (!item.text && !isHeartKind) continue;
+
+    // ゴール到達時のハート生成タイミングで残留中のプレイ中台詞（.is-quip）を自動クリア
+    if (rawTone === 'clearheart' || rawTone === 'clearhearthold') {
+      clearResidualAmbientQuips();
+    }
 
     // 25m / 50m / 75m 待機ハートのその場差し替え（二重表示ゼロ＆座標0px一致）
     let spawnWx = item.wx;
@@ -1235,7 +1311,7 @@ export function flushFloatTextQueue() {
     }
 
     const el = document.createElement('div');
-    let cleanupMs = 920;
+    let cleanupMs = 1220;
     let shouldTrack = false;
     let align = 'center';
     let follow = 'fixed';
@@ -1245,40 +1321,47 @@ export function flushFloatTextQueue() {
       align = rawTone === 'quippinkl' ? 'left' : (rawTone === 'quippinkr' ? 'right' : 'center');
       el.className = `float-text tone-pink is-quip quip-help${align !== 'center' ? ` align-${align}` : ''}`;
       populateDecoratedQuipChars(el, item.text, 'help');
-      cleanupMs = 2250;
+      cleanupMs = 2860;
       shouldTrack = true;
     } else if (rawTone === 'quiprose' || rawTone === 'quiprosel' || rawTone === 'quiproser') {
       align = rawTone === 'quiprosel' ? 'left' : (rawTone === 'quiproser' ? 'right' : 'center');
       el.className = `float-text tone-rose is-quip quip-boss${align !== 'center' ? ` align-${align}` : ''}`;
       populateDecoratedQuipChars(el, item.text, 'boss');
-      cleanupMs = 2250;
+      cleanupMs = 2860;
       shouldTrack = true;
       follow = 'boss';
+    } else if (rawTone === 'abducthelp') {
+      align = 'right';
+      el.className = 'float-text is-abduct-help quip-help align-right';
+      populateDecoratedQuipChars(el, item.text, 'help');
+      cleanupMs = 1220;
+      shouldTrack = true;
+      follow = 'friend';
     } else if (rawTone === 'goalpink') {
       el.className = 'float-text tone-pink is-goal-quip quip-goal';
       populateDecoratedQuipChars(el, item.text, 'goal');
-      cleanupMs = 1450;
+      cleanupMs = 1920;
       shouldTrack = true;
     } else if (rawTone === 'panicquip' || rawTone === 'panicquipl' || rawTone === 'panicquipr') {
       align = rawTone === 'panicquipl' ? 'left' : (rawTone === 'panicquipr' ? 'right' : 'center');
       el.className = `float-text is-panic-quip${align !== 'center' ? ` align-${align}` : ''}`;
       populateDecoratedQuipChars(el, item.text, 'panic');
-      cleanupMs = 1250;
+      cleanupMs = 1820;
       shouldTrack = true;
     } else if (rawTone === 'clearbonus') {
       el.className = 'float-text tone-pink is-clear-bonus';
       el.textContent = item.text;
-      cleanupMs = 1500;
+      cleanupMs = 1960;
       shouldTrack = true;
     } else if (rawTone === 'nodmgbonus') {
       el.className = 'float-text tone-emerald is-clear-bonus';
       el.textContent = item.text;
-      cleanupMs = 1500;
+      cleanupMs = 1960;
       shouldTrack = true;
     } else if (rawTone === 'clearheart') {
       el.className = 'float-heart';
       el.innerHTML = SVG_HEART;
-      cleanupMs = 1700;
+      cleanupMs = 2020;
       shouldTrack = true;
     } else if (rawTone === 'clearhearthold') {
       el.className = 'float-heart is-hold';
@@ -1289,13 +1372,21 @@ export function flushFloatTextQueue() {
     } else if (rawTone === 'brokenheart') {
       el.className = 'float-broken-heart';
       el.innerHTML = SVG_HEART_HALF_LEFT + SVG_HEART_HALF_RIGHT;
-      cleanupMs = 1200;
+      cleanupMs = 1420;
       shouldTrack = true;
     } else {
       const safeTone = escapeHTML(rawTone) || 'amber';
       el.className = `float-text tone-${safeTone}`;
       el.textContent = item.text;
     }
+
+    const fgPos = world3D.friendGroup ? world3D.friendGroup.position : null;
+    const offsetX = follow === 'boss'
+      ? spawnWx - safeFinite(bossCtrl.x, 0)
+      : (follow === 'friend' && fgPos ? spawnWx - safeFinite(fgPos.x, 0) : 0);
+    const offsetY = follow === 'boss'
+      ? spawnWy - safeFinite(bossCtrl.y, 11.9)
+      : (follow === 'friend' && fgPos ? spawnWy - safeFinite(fgPos.y, 14.85) : 0);
 
     const posState = {
       el,
@@ -1306,8 +1397,8 @@ export function flushFloatTextQueue() {
       projY: proj.y,
       align,
       follow,
-      offsetX: follow === 'boss' ? spawnWx - safeFinite(bossCtrl.x, 0) : 0,
-      offsetY: follow === 'boss' ? spawnWy - safeFinite(bossCtrl.y, 11.9) : 0,
+      offsetX,
+      offsetY,
       measuredW: isHeartKind ? 34 : 48,
       isHeartKind,
       cleanupMs,
@@ -1355,14 +1446,24 @@ export function flushFloatTextQueue() {
     entry.measuredW = Math.max(24, entry.el.offsetWidth || (entry.isHeartKind ? 34 : 48));
   }
 
-  // --- Pass 3: 一括座標適用 ＆ 追跡・ライフサイクル登録 ---
+  // --- Pass 3: 一括座標適用（非追従スコアの近接 Y 自動スタッキング付）＆ 追跡・ライフサイクル登録 ---
   for (let i = 0; i < pendingFloatBatch.length; i++) {
     const entry = pendingFloatBatch[i];
     if (entry.removed) continue;
 
-    applyClampedFloatPosition(entry, entry.projX, entry.projY, true);
-
-    if (entry.shouldTrack) {
+    if (!entry.shouldTrack) {
+      const stackedY = resolveStackedScoreY(entry.projX, entry.projY, nowMs);
+      applyClampedFloatPosition(entry, entry.projX, stackedY, true);
+      recentScoreFloats.push({
+        x: safeFinite(entry.lastLeftPx, entry.projX),
+        y: safeFinite(entry.lastTopPx, stackedY),
+        createdAt: nowMs
+      });
+    } else {
+      const initialVisible = entry.follow === 'friend'
+        ? (Boolean(world3D.friendGroup && world3D.friendGroup.visible) && entry.projY >= friendHideTopY)
+        : true;
+      applyClampedFloatPosition(entry, entry.projX, entry.projY, initialVisible);
       activeTrackedFloats.push(entry);
     }
 
@@ -1392,6 +1493,7 @@ export function clearFloatTexts() {
     floatCleanupMap.clear();
   }
   activeTrackedFloats.length = 0;
+  recentScoreFloats.length = 0;
   activeHoldHeartEntry = null;
   pendingFloatBatch.length = 0;
   if (uiRefs.floatLayer) {

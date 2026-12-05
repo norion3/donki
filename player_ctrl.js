@@ -1,10 +1,9 @@
 /**
  * player_ctrl.js
- * @version v1.11 (sessionId Lifecycle Unification, Simple Rivet Progress Label with Center Floor Tremor & Clear Bonus 3D Tracking - Phase 12)
+ * @version v1.12 (Clear Bonus 4-Tier Non-Overlap Alignment & 100m Loop Clear Spacing - Phase 4)
  * @changes
- *   - ステージ開始・リトライ・デバッグワープ検知を gameState.sessionId 基準へ一本化し、開始直後の即リトライでも入力バッファ・はしご再吸着保護の初期化漏れをゼロ化
- *   - checkPlayerRivetPull() の 100m 杭抜き表示をシンプルな「1/8 +300」形式へ短縮し、1〜7本目引き抜き時に中央床ガタつき微振動演出タイマー stageRuntime.rivetTremorTimer = 0.22 を発火
- *   - triggerStageClear() および triggerRivetCollapseClear() のクリアボーナス／ノーダメージボーナスのトーンを 3D 追従対応の clearbonus / nodmgbonus へ変更
+ *   - triggerStageClear() における CLEAR +xxxx! および NO DAMAGE +500! の基準座標を 2 人の頭上中央 (midX, hr.y + 1.08) / (midX, hr.y + 1.40) へ整列固定し、iPhone SE を含む全機種でクリア 4 要素の縦被りを完全解消
+ *   - triggerRivetCollapseClear()（100m 全体引き視点）における LOOP CLEAR / NO DAMAGE の配置高さを bossCtrl.y + 0.85 / bossCtrl.y + 1.75 へ離隔調整
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -506,19 +505,23 @@ export function triggerStageClear() {
   gameState.isWaitingStart = false;
   gameState.hudDirty = true;
 
-  // 周回別ステージクリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従）
+  // 周回別ステージクリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従・4段非重複整列）
+  const bonusX = hr
+    ? (safeFinite(hr.clearPlayerX, hr.x - 0.85) + safeFinite(hr.clearFriendX, hr.x + 0.25)) * 0.5
+    : player.x;
+  const bonusBaseY = hr ? safeFinite(hr.y, player.y) : player.y;
   const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
   const stageBase = SCORE_VALUES.STAGE_CLEAR_BASE + extraLoops * SCORE_VALUES.STAGE_CLEAR_LOOP_STEP;
   const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
   const clearBonus = stageBase + timeBonus;
-  addScore(clearBonus, player.x, player.y + 0.65, `CLEAR +${clearBonus}!`, 'clearbonus', false);
+  addScore(clearBonus, bonusX, bonusBaseY + 1.08, `CLEAR +${clearBonus}!`, 'clearbonus', false);
 
-  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.25）で加算表示（3D追従）
+  // 無傷クリア時：ノーダメージボーナスを最上段オフセット位置（hr.y + 1.40）で加算表示（3D追従・SE基準完全非重複）
   if (!stageRuntime.tookDamageInStage) {
     addScore(
       SCORE_VALUES.NO_DAMAGE_BONUS,
-      player.x,
-      player.y + 1.25,
+      bonusX,
+      bonusBaseY + 1.40,
       `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
       'nodmgbonus',
       false
@@ -580,14 +583,14 @@ export function triggerRivetCollapseClear() {
   const loopBase = SCORE_VALUES.LOOP_CLEAR_BONUS + extraLoops * SCORE_VALUES.LOOP_CLEAR_LOOP_STEP;
   const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
   const loopBonus = loopBase + timeBonus;
-  addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.9, `LOOP CLEAR +${loopBonus}!`, 'clearbonus', false);
+  addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.85, `LOOP CLEAR +${loopBonus}!`, 'clearbonus', false);
 
-  // 無傷クリア時：ノーダメージボーナスを2段オフセット位置（wy + 1.50）で加算表示（3D追従）
+  // 無傷クリア時：ノーダメージボーナスを全体引き視点でも完全非重複な上段位置（bossCtrl.y + 1.75）で加算表示（3D追従）
   if (!stageRuntime.tookDamageInStage) {
     addScore(
       SCORE_VALUES.NO_DAMAGE_BONUS,
       bossCtrl.x,
-      bossCtrl.y + 1.5,
+      bossCtrl.y + 1.75,
       `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
       'nodmgbonus',
       false
