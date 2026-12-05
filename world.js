@@ -1,11 +1,8 @@
 /**
  * world.js
- * @version v1.6 (Giant Boss Dual Escape Ladders, PMREM RenderTarget Dispose, Retractable Ladder Glow Sync & 100m Center Floor Tremor - Phase 6)
+ * @version v1.7 (Stage-Matched Flat Dark Background Silhouettes - Phase 1)
  * @changes
- *   - buildStageWorld() へ 25m / 50m / 75m 用の巨体用 2 本脱出ハシゴ（stageDef.escapeLadders・奥 z = -0.48・鋼鉄ブルーグレー・専用 InstancedMesh 横木バッチ）の構築処理を追加
- *   - buildSceneEnvironment() で PMREM の WebGLRenderTarget を world3D.envRenderTarget として保持し、再構築時に旧 RenderTarget を dispose() して FBO リークを解消
- *   - 50m 電動伸縮はしごの接続状態（ratio >= 0.90）に連動した発光／暗色マテリアル切替を updateStageVisuals() および rebuildStageAfterContextRestore() へ追加
- *   - updateStageVisuals() へ 100m 杭抜き時の中央床ガタつき微振動演出（stageRuntime.rivetTremorTimer）を追加
+ *   - buildStageWorld() の背景ビル用マテリアルを MeshStandardMaterial（固定 0x1e293b）から getSharedBasicMat によるステージ別同系ダークフラットシルエット（25m: 0x162036 / 50m: 0x12243a / 75m: 0x112d2b / 100m: 0x291b11・fog: false）へ変更し、IBL 反射によるシミ状の色ムラとステージ間の色浮きを解消
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -1371,8 +1368,14 @@ export function buildStageWorld(stageDef) {
     world3D.goalRingMesh = ring;
   }
 
-  // 9) 背景の奥行き夜景ビルシルエット
-  const bgMat = getSharedStandardMat('bg_building_mat', { color: 0x1e293b, roughness: 0.9 });
+  // 9) 背景の奥行き夜景ビルシルエット（ステージ別同系ダークフラットシルエット・IBL反射ムラ遮断）
+  const bgSilhouetteColors = [0x162036, 0x12243a, 0x112d2b, 0x291b11];
+  const stageIdx = Number.isFinite(stageDef.index) ? clamp(Math.floor(stageDef.index), 0, 3) : 0;
+  const bgSilhouetteColor = bgSilhouetteColors[stageIdx] || 0x162036;
+  const bgMat = getSharedBasicMat(`bg_building_flat_${stageIdx}`, {
+    color: bgSilhouetteColor,
+    fog: false
+  });
   const bgSpecs = [
     [-9.5, 6.0, -9.0, 3.2, 20, 2.5],
     [-4.5, 7.5, -11.0, 4.0, 24, 3.0],
