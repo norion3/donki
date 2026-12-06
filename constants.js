@@ -1,8 +1,8 @@
 /**
  * constants.js
- * @version v1.11 (6-Layer Z-Lane Depth Constants Z_LAYERS - Phase 1)
+ * @version v1.12 (Extended 100m Rivet Collapse Celebration Afterglow - Phase 1)
  * @changes
- *   - 複数キャラ・木箱・タル・アイテムの重なり表示ルールを統一管理する確定版 6 層 Z レーン定数 Z_LAYERS（PLAYER / HAZARD / PICKUP / FIREBALL / RIVET / HEROINE / ENEMY / FURNACE / BOSS / CRATE およびはしご昇降前面 Z）を追加
+ *   - 100m 杭8本抜き後のボス大墜落〜6F自動合流〜ループ別お祝い余韻時間 AFTERGLOW_RIVET_COLLAPSE_MS を 4550 → 5050 ms へ微延長（6F 合流お祝い余韻を 2.20s → 2.70s へ確保）
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -149,8 +149,8 @@ export const AFTERGLOW_GAMEOVER_MS = 2200;
 /** 通常ステージクリア後の喜びダンス〜ボス急襲・ハート割れ・2本脱出ハシゴ拉致・見送り余韻時間（ms） */
 export const AFTERGLOW_CLEAR_MS = 4450;
 
-/** 100m 杭8本抜き後のボス大墜落〜6F自動合流〜周回クリア演出時間（ms） */
-export const AFTERGLOW_RIVET_COLLAPSE_MS = 4550;
+/** 100m 杭8本抜き後のボス大墜落〜6F自動合流〜ループ別お祝い余韻時間（ms） */
+export const AFTERGLOW_RIVET_COLLAPSE_MS = 5050;
 
 /** 初回起動時オープニング演出（ボス登場・威嚇・ヒロイン助け求め・開始余韻）の長さ（秒） */
 export const INTRO_CUTSCENE_SEC = 3.75;

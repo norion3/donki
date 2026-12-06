@@ -1,10 +1,10 @@
 /**
  * presentation.js
- * @version v1.7 (6-Layer Z-Lane Continuity for Intro, Clear Swoop & 100m Reunion - Phase 6)
+ * @version v1.8 (100m 6F Reunion Subtle Loop-Specific Celebration, Chime & Sparkle - Phase 5)
  * @changes
- *   - constants.js から Z_LAYERS・lerp をインポートし、initIntroCutscene() / finishIntroCutscene() / updateIntroCutscene() のプレイヤー Z を Z_LAYERS.PLAYER、着地＆スキップ後のボス Z を Z_LAYERS.BOSS（跳躍中 Z も lerp(0.15, Z_LAYERS.BOSS, u) + sin アークで完全連続化）へ統一
- *   - stageClearState へ bossStartZ を導入し、クリア急襲 Phase 2 の Z 軌道を lerp(bossStartZ, 0.08, u) + sin アークへ変更して Z_LAYERS.BOSS からの瞬間ワープ（0.00u）を解消
- *   - updatePlayerRivetCollapseAnim() の Phase A/B でプレイヤー Z を Z_LAYERS.PLAYER に維持し、Phase C 跳躍も startZ からの連続 Z 補間（lerp(startZ, 0.08, u) + sin アーク）へ変更
+ *   - rivetReunionState へ celebrateMsgSent / sparkleDone を追加し、resetTransientStates()・initRivetReunionState()・着地遷移時の全経路で確実に初期化
+ *   - updatePlayerRivetCollapseAnim() の 100m 6F 合流着地（2.35s）時に sound.playLoopCelebrate() を再生し、通常祝福台詞（goalpink）の代わりに 2.45s で (midX, hr.y + 0.86) から loopcelebrate（周回数文字列）を発火
+ *   - 3.10s に淡金 4 粒＋白 4 粒（計 8 粒）の控えめな祝福スパークルを 1 回放出する演出を追加
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -191,9 +191,11 @@ const CLEAR_CARRY_WIGGLE_X_FREQ = 11.4; // 約 1.81Hz
 const CLEAR_CARRY_WIGGLE_Y_FREQ = 13.8; // 約 2.20Hz
 const CLEAR_CARRY_WIGGLE_Z_FREQ = 15.1; // 約 2.40Hz
 
-/** 100m 崩落後の 6F 自動合流演出タイムライン定数（秒） */
+/** 100m 崩落後の 6F 自動合流・ループ別お祝い演出タイムライン定数（秒） */
 const RIVET_REUNION_START_SEC = 1.65;
 const RIVET_REUNION_JUMP_DUR = 0.70;
+const RIVET_CELEBRATE_MSG_SEC = 2.45;
+const RIVET_CELEBRATE_SPARKLE_SEC = 3.10;
 
 /** 初回オープニング演出タイムライン定数（計 3.75 秒） */
 const INTRO_STANCE_DUR_SEC = 0.55;
@@ -276,7 +278,9 @@ const rivetReunionState = {
   startX: 0,
   startY: 0,
   startZ: Z_LAYERS.PLAYER,
-  trailTimer: 0
+  trailTimer: 0,
+  celebrateMsgSent: false,
+  sparkleDone: false
 };
 
 /** 自己修復ライフサイクルガード（gameState.sessionId 一本化により即リトライ／ワープも 100% 検知） */
@@ -329,6 +333,8 @@ function resetTransientStates() {
   rivetReunionState.startY = 0;
   rivetReunionState.startZ = Z_LAYERS.PLAYER;
   rivetReunionState.trailTimer = 0;
+  rivetReunionState.celebrateMsgSent = false;
+  rivetReunionState.sparkleDone = false;
 
   ambientQuipState.heroineTimer = 5.5 + Math.random() * 3.0;
   ambientQuipState.bossTimer = 9.5 + Math.random() * 3.5;
@@ -1097,6 +1103,8 @@ export function initRivetReunionState() {
   rivetReunionState.startY = player.y;
   rivetReunionState.startZ = safeFinite(player.z, Z_LAYERS.PLAYER);
   rivetReunionState.trailTimer = 0;
+  rivetReunionState.celebrateMsgSent = false;
+  rivetReunionState.sparkleDone = false;
 
   if (world3D.playerAnim) {
     const waitClip = hasAnimClip(world3D.playerAnim, 'Yes') ? 'Yes' : 'Idle';
@@ -1507,7 +1515,7 @@ export function updatePlayerStageClearAnim(dt) {
 }
 
 /**
- * 100m 全杭抜き崩落余韻中の 6F 自動合流（3次ベジェ中央吹き抜け＋手前 Z アーク）＆ゴール演出更新
+ * 100m 全杭抜き崩落余韻中の 6F 自動合流（3次ベジェ中央吹き抜け＋手前 Z アーク）＆ループ別お祝い演出更新
  * @param {number} dt 秒
  */
 export function updatePlayerRivetCollapseAnim(dt) {
@@ -1573,6 +1581,8 @@ export function updatePlayerRivetCollapseAnim(dt) {
 
     if (u >= 1) {
       rivetReunionState.phase = 'celebrate';
+      rivetReunionState.celebrateMsgSent = false;
+      rivetReunionState.sparkleDone = false;
       player.x = tx;
       player.y = ty;
       player.z = 0.08;
@@ -1586,20 +1596,36 @@ export function updatePlayerRivetCollapseAnim(dt) {
       spawnParticles(fxX, fxY, 0.1, 0xf472b6, 18, 5.6);
       spawnParticles(fxX, fxY, 0.1, 0xfacc15, 16, 5.6);
 
+      if (typeof sound.playLoopCelebrate === 'function') {
+        sound.playLoopCelebrate();
+      }
+
       spawnClearHeart(stageDef, false);
       startGoalGestureSequence();
-      scheduleHeroineGoalQuip(0.10);
     }
     return;
   }
 
-  // Phase D: 6F 着地後のヒロイン横並びクリア演出（2.35〜4.55秒）
+  // Phase D: 6F 着地後のヒロイン横並びクリア演出（2.35〜5.05秒：2.45s ループ別お祝い＆3.10s 控えめスパークル）
   updateGoalGestureSequence(safeDt);
-  updateHeroineGoalQuip(safeDt);
 
   if (!hr || !world3D.friendGroup) return;
   const targetPX = safeFinite(hr.clearPlayerX, -0.60);
   const targetFX = safeFinite(hr.clearFriendX, 0.55);
+  const midX = (targetPX + targetFX) * 0.5;
+  const baseY = safeFinite(hr.y, 14.70);
+
+  if (!rivetReunionState.celebrateMsgSent && rivetReunionState.elapsed >= RIVET_CELEBRATE_MSG_SEC) {
+    rivetReunionState.celebrateMsgSent = true;
+    const loopNum = Math.max(1, Math.floor(safeFinite(gameState.loop, 1)));
+    enqueueFloatText(midX, baseY + 0.86, String(loopNum), 'loopcelebrate');
+  }
+
+  if (!rivetReunionState.sparkleDone && rivetReunionState.elapsed >= RIVET_CELEBRATE_SPARKLE_SEC) {
+    rivetReunionState.sparkleDone = true;
+    spawnParticles(midX, baseY + 0.95, 0.14, 0xfef08a, 4, 3.8);
+    spawnParticles(midX, baseY + 0.95, 0.14, 0xffffff, 4, 4.0);
+  }
 
   player.x = expLerp(player.x, targetPX, 7, safeDt);
   player.y = expLerp(player.y, hr.y, 10, safeDt);

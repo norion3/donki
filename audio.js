@@ -1,9 +1,9 @@
 /**
  * audio.js
- * @version v1.4 (Abduction Heroine Help-Call 8bit SFX - Phase 1)
+ * @version v1.5 (Subtle 3-Note Loop Celebration Chime SFX for 100m 6F Reunion - Phase 2)
  * @changes
- *   - 連れ去られ中のヒロイン助け呼び 8bit 効果音 playHelpCall()（高域 880→1174.66→1046.50Hz・ダッキング無し・最大音量 0.16 で低域の playBossClimb() と立体共存）を追加
- *   - MIN_INTERVAL_MS へ helpCall（180ms）を追加し、統合エクスポート sound オブジェクトへ playHelpCall を公開
+ *   - 100m 6F 合流時の控えめな 3 音トライアングル和音チャイム playLoopCelebrate()（C6→E6→G6・最大音量 0.13・ダッキング無し・尺 0.44s）を追加
+ *   - MIN_INTERVAL_MS へ loopCelebrate（220ms）を追加し、統合エクスポート sound オブジェクトへ playLoopCelebrate を公開
  *
  * Tier 1 基盤モジュール：GRAVITY iOS WebKit 最適化 Pure Web Audio API 動的音響エンジン
  */
@@ -69,7 +69,8 @@ const MIN_INTERVAL_MS = Object.freeze({
   bossStomp: 120,
   bossClimb: 110,
   timeWarn: 240,
-  helpCall: 180
+  helpCall: 180,
+  loopCelebrate: 220
 });
 
 /**
@@ -1083,7 +1084,7 @@ export function resetAudioRuntime() {
 }
 
 /* ============================================================================
- * 7. 全23種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
+ * 7. 全24種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
  * ========================================================================== */
 
 /** 1) ジャンプ */
@@ -1572,6 +1573,43 @@ export function playHelpCall() {
   });
 }
 
+/** 24) 100m 6F 合流時の控えめ 3 音トライアングル和音チャイム（C6→E6→G6・ダッキング無し） */
+export function playLoopCelebrate() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('loopCelebrate')) return;
+  const t = a.ctx.currentTime;
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 1046.50,
+    endFreq: 1046.50,
+    duration: 0.14,
+    attack: 0.005,
+    gain: 0.12,
+    filterFreq: 2450,
+    startTime: t
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 1318.51,
+    endFreq: 1318.51,
+    duration: 0.16,
+    attack: 0.005,
+    gain: 0.125,
+    filterFreq: 2500,
+    startTime: t + 0.08
+  });
+  scheduleTone(a.ctx, a.dest, {
+    type: 'triangle',
+    freq: 1567.98,
+    endFreq: 1567.98,
+    duration: 0.28,
+    attack: 0.005,
+    gain: 0.13,
+    filterFreq: 2550,
+    startTime: t + 0.16
+  });
+}
+
 /* ============================================================================
  * 8. 統合オブジェクトエクスポート（既存呼び出し規約との親和性確保）
  * ========================================================================== */
@@ -1607,5 +1645,6 @@ export const sound = Object.freeze({
   playBossStomp,
   playBossClimb,
   playTimeWarn,
-  playHelpCall
+  playHelpCall,
+  playLoopCelebrate
 });

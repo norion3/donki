@@ -1,9 +1,8 @@
 /**
  * style.js
- * @version v1.8 (Slower Readable Float Timings & Abduction Follow HELP! Style - Phase 2)
+ * @version v1.9 (Subtle 2-Line Loop-Specific Celebration Style for 100m Clear - Phase 3)
  * @changes
- *   - 全フローティングテキストおよびハートのアニメーション尺をゆっくり・ホールド長めへ調整（rtdkFloatUp: 1.15s［16%〜68% ホールド維持］ / rtdkClearBonusHold: 1.90s / rtdkGoalQuipHold: 1.85s / rtdkQuipHold: 2.80s / rtdkPanicQuipHold: 1.75s / rtdkClearHeart: 1.95s / rtdkBrokenHeartRoot & HeartSplit: 1.35s）
- *   - 連れ去られ中のヒロイン追従 HELP! 用スタイル .float-text.is-abduct-help（1.15s・右向き発声ポインター付・後半自然フェードアウト）および rtdkAbductHelpHold キーフレームを追加
+ *   - 100m クリア専用・控えめ 2 行お祝い表示 .float-celebrate（枠なし・星なし・均一文字・穏やかフェード＆静止ホールド 2.35s）、.celebrate-sub（11px・#fcd34d）、.celebrate-main（21px・SE 19px）、淡色 6 パレット（.is-loop-1 〜 .is-loop-6）、および rtdkLoopCelebrateHold キーフレームを追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -257,6 +256,60 @@ html, body {
   animation: rtdkGoalQuipHold 1.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* 100m クリア専用・控えめ 2 行ループ別お祝い（枠なし・星なし・均一文字・2.35s 穏やかホールド） */
+.float-celebrate {
+  --tx: -50%;
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  text-align: center;
+  transform-origin: center center;
+  transform: translate(var(--tx), -50%);
+  animation: rtdkLoopCelebrateHold 2.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.float-celebrate .celebrate-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.10em;
+  line-height: 1;
+  color: #fcd34d;
+  text-shadow:
+    0 1.5px 0 rgba(2, 6, 23, 0.96),
+    0 -1px 0 rgba(2, 6, 23, 0.92),
+    1px 0 0 rgba(2, 6, 23, 0.92),
+    -1px 0 0 rgba(2, 6, 23, 0.92),
+    0 2px 6px rgba(0, 0, 0, 0.90);
+}
+
+.float-celebrate .celebrate-main {
+  display: block;
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: #fef08a;
+  text-shadow:
+    0 2px 0 rgba(2, 6, 23, 0.96),
+    0 -1.5px 0 rgba(2, 6, 23, 0.92),
+    1.5px 0 0 rgba(2, 6, 23, 0.92),
+    -1.5px 0 0 rgba(2, 6, 23, 0.92),
+    0 3px 10px rgba(0, 0, 0, 0.94);
+}
+
+.float-celebrate.is-loop-1 .celebrate-main { color: #fef08a; }
+.float-celebrate.is-loop-2 .celebrate-main { color: #bae6fd; }
+.float-celebrate.is-loop-3 .celebrate-main { color: #a7f3d0; }
+.float-celebrate.is-loop-4 .celebrate-main { color: #fbcfe8; }
+.float-celebrate.is-loop-5 .celebrate-main { color: #fffbeb; }
+.float-celebrate.is-loop-6 .celebrate-main { color: #fde68a; }
+
 .float-text.is-panic-quip {
   font-size: 21px;
   letter-spacing: 0.04em;
@@ -394,6 +447,14 @@ html, body {
   20%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
   80%  { opacity: 1; transform: translate(var(--tx, -50%), -64%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -84%) scale(0.95); }
+}
+
+@keyframes rtdkLoopCelebrateHold {
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -36%) scale(0.88); }
+  10%  { opacity: 1; transform: translate(var(--tx, -50%), -52%) scale(1.04); }
+  18%  { opacity: 1; transform: translate(var(--tx, -50%), -50%) scale(1.0); }
+  84%  { opacity: 1; transform: translate(var(--tx, -50%), -52%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -60%) scale(0.97); }
 }
 
 @keyframes rtdkPanicQuipHold {
@@ -1261,6 +1322,10 @@ html, body {
 @media (max-width: 380px) {
   :root {
     --deck-height: 98px;
+  }
+
+  .float-celebrate .celebrate-main {
+    font-size: 19px;
   }
 
   #jog-zone {

@@ -1,9 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.13 (6-Layer Z-Lane Unification for Player Movement, Safe Recovery & GameOver - Phase 8)
+ * @version v1.14 (Ladder Grab Radius Calibration, Continuous-Climb Hold Lock & Safe Down-Gesture Guard - Phase 6)
  * @changes
- *   - constants.js から Z_LAYERS をインポートし、updatePlayer() の通常時プレイヤー Z を Z_LAYERS.PLAYER（+0.48）、はしご昇降 Z を Z_LAYERS.PLAYER_LADDER（+1.24）へ統一
- *   - warpPlayerToSafeRecovery() の安全床復帰 Z を Z_LAYERS.PLAYER、finalizeGameOver() のダウン演出 Z（player.deathZ）を +0.54 へ統一
+ *   - はしご吸着半径と下ボタンジェスチャー抑止半径を定数化（LADDER_GRAB_RADIUS_X = 0.54 / LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64）し、近接する上下はしごの物理分離と自然な掴みやすさを両立
+ *   - 上下押しっぱなしによる意図せぬ連続昇降を防止する ladderContinueLockDir（+1: 上方向ロック / -1: 下方向ロック）を登り切り・降り切り・横スムーズ離脱へ導入し、入力緩和・横移行・ジャンプ発火・途中ジャンプ脱出・全状態リセット時に確実に 0 へ解除
+ *   - wantDownGesture 条件へ ladderContinueLockDir !== -1 を追加し、50m 降り切り直後のコンベア押し流し中の誤ジェスチャー暴発を防止
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -113,19 +114,24 @@ let airVisualOffsetY = 0;
 const STEP_SOUND_INTERVAL_SEC = 0.18;
 let stepSoundTimer = 0;
 
-/** パンチ先行入力バッファ（0.10 秒）・直前同一はしご再吸着クールダウン（0.22 秒） */
+/** パンチ先行入力バッファ（0.10 秒）・はしご吸着半径／ジェスチャー抑止半径・再吸着保護 */
 const PLAYER_PUNCH_BUFFER_TIME = 0.10;
+const LADDER_GRAB_RADIUS_X = 0.54;
+const LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64;
 const LADDER_REGRAB_COOLDOWN_SEC = 0.22;
 let punchBufferTimer = 0;
 let lastExitedLadder = null;
 let ladderRegrabCooldown = 0;
+
+/** 登り切り・降り切り・横離脱後の上下押しっぱなし連続昇降ロック（0:解除 / +1:上ロック / -1:下ロック） */
+let ladderContinueLockDir = 0;
 
 /** ステージ開始・即リトライ・デバッグワープ検知用ガード（gameState.sessionId 一本化） */
 let lastPlayerSessionId = -1;
 let lastPlayerStageDef = null;
 
 /**
- * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < 0.72）にあるか判定
+ * プレイヤー現在位置が、同フロアに接続するはしごの上端・下端付近（|x - lad.x| < LADDER_GESTURE_SUPPRESS_RADIUS_X）にあるか判定
  * @param {object} stageDef
  * @param {number} floorIdx
  * @param {number} x
@@ -137,7 +143,7 @@ function isNearAnyFloorLadder(stageDef, floorIdx, x) {
   for (let i = 0; i < ladders.length; i++) {
     const lad = ladders[i];
     if (lad.fromFloor !== floorIdx && lad.toFloor !== floorIdx) continue;
-    if (Math.abs(x - lad.x) < 0.72) {
+    if (Math.abs(x - lad.x) < LADDER_GESTURE_SUPPRESS_RADIUS_X) {
       return true;
     }
   }
@@ -340,6 +346,7 @@ function warpPlayerToSafeRecovery() {
   punchBufferTimer = 0;
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
+  ladderContinueLockDir = 0;
 
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, Z_LAYERS.PLAYER);
@@ -377,6 +384,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   punchBufferTimer = 0;
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
+  ladderContinueLockDir = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -464,6 +472,7 @@ export function hurtPlayer(knockDir = 0, options = {}) {
   punchBufferTimer = 0;
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
+  ladderContinueLockDir = 0;
 
   if (isFallDamage || fromAbyss) {
     warpPlayerToSafeRecovery();
@@ -550,6 +559,7 @@ export function triggerStageClear() {
   punchBufferTimer = 0;
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
+  ladderContinueLockDir = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -621,6 +631,7 @@ export function triggerRivetCollapseClear() {
   punchBufferTimer = 0;
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
+  ladderContinueLockDir = 0;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -760,6 +771,7 @@ export function updatePlayer(dt) {
     punchBufferTimer = 0;
     lastExitedLadder = null;
     ladderRegrabCooldown = 0;
+    ladderContinueLockDir = 0;
     ladderCeilingBlockFloorIdx = -1;
     airVisualOffsetY = 0;
     stepSoundTimer = 0;
@@ -824,8 +836,17 @@ export function updatePlayer(dt) {
     player.vx = sanitizeVelocity(player.vx + player.facing * 2.1, 12);
   }
 
+  // 上下押しっぱなし連続昇降ロックの解除判定（入力緩和または横移行で即解除）
+  if (!player.onLadder && ladderContinueLockDir !== 0) {
+    if (ladderContinueLockDir === 1 && (my < 0.32 || absMy < absMx * 0.72)) {
+      ladderContinueLockDir = 0;
+    } else if (ladderContinueLockDir === -1 && (my > -0.32 || absMy < absMx * 0.72)) {
+      ladderContinueLockDir = 0;
+    }
+  }
+
   // --------------------------------------------------------------------------
-  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・35.8°角度比ゲート付）
+  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・35.8°角度比ゲート＋連続昇降ロック付）
   // --------------------------------------------------------------------------
   if (
     !player.onLadder &&
@@ -838,13 +859,18 @@ export function updatePlayer(dt) {
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
       if (ladderRegrabCooldown > 0 && lad === lastExitedLadder) continue;
-      if (Math.abs(player.x - lad.x) >= 0.72) continue;
+      if (Math.abs(player.x - lad.x) >= LADDER_GRAB_RADIUS_X) continue;
 
       const curTopY = getLadderCurrentTopY(lad, simTimeSec);
       const topConnected = isLadderConnectedToTop(lad, simTimeSec);
 
       // 下から上へ登り始める
-      if (my > 0.48 && player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
+      if (
+        ladderContinueLockDir !== 1 &&
+        my > 0.48 &&
+        player.y >= lad.yBottom - 0.35 &&
+        player.y <= curTopY - 0.20
+      ) {
         player.onLadder = lad;
         player.onElevator = null;
         player.grounded = false;
@@ -859,7 +885,13 @@ export function updatePlayer(dt) {
       }
 
       // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる）
-      if (my < -0.48 && topConnected && player.y >= lad.yTop - 0.45 && player.y <= lad.yTop + 0.45) {
+      if (
+        ladderContinueLockDir !== -1 &&
+        my < -0.48 &&
+        topConnected &&
+        player.y >= lad.yTop - 0.45 &&
+        player.y <= lad.yTop + 0.45
+      ) {
         player.onLadder = lad;
         player.onElevator = null;
         player.y = lad.yTop - 0.14;
@@ -903,6 +935,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
+      ladderContinueLockDir = 0;
       player.vx = mx * 4.4;
       player.jumpBufferTimer = 0;
       player.fallStartY = player.y;
@@ -921,22 +954,24 @@ export function updatePlayer(dt) {
         }
       }
     } else if (topConnected && player.y >= lad.yTop) {
-      // 上階へ登り切り
+      // 上階へ登り切り（上押しっぱなしによる連続登り防止ロック付与）
       player.y = lad.yTop;
       player.currentFloorIdx = lad.toFloor;
       player.onLadder = null;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
+      ladderContinueLockDir = 1;
       player.grounded = true;
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
     } else if (player.y <= lad.yBottom) {
-      // 下階へ降り切り
+      // 下階へ降り切り（下押しっぱなしによる連続降り・誤ジェスチャー防止ロック付与）
       player.y = lad.yBottom;
       player.currentFloorIdx = lad.fromFloor;
       player.onLadder = null;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
+      ladderContinueLockDir = -1;
       player.grounded = true;
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
@@ -947,7 +982,7 @@ export function updatePlayer(dt) {
       absMx > absMy * 1.15 &&
       my >= -0.15
     ) {
-      // 上端付近での横スムーズ離脱（下押し中の誤離脱防止＋直前同一はしご限定 CD）
+      // 上端付近での横スムーズ離脱（下押し中の誤離脱防止＋直前同一はしご限定 CD＋上ロック）
       const targetFl = stageDef.floors[lad.toFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yTop;
       player.y = landY;
@@ -955,6 +990,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
+      ladderContinueLockDir = 1;
       player.grounded = true;
       player.wasFalling = false;
       player.fallStartY = landY;
@@ -966,7 +1002,7 @@ export function updatePlayer(dt) {
       absMx > absMy * 1.15 &&
       my <= 0.15
     ) {
-      // 下端付近での横スムーズ離脱（上押し中の誤即離脱防止＋直前同一はしご限定 CD）
+      // 下端付近での横スムーズ離脱（上押し中の誤即離脱防止＋直前同一はしご限定 CD＋下ロック）
       const targetFl = stageDef.floors[lad.fromFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yBottom;
       player.y = landY;
@@ -974,6 +1010,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
+      ladderContinueLockDir = -1;
       player.grounded = true;
       player.wasFalling = false;
       player.fallStartY = landY;
@@ -1014,6 +1051,7 @@ export function updatePlayer(dt) {
       player.grounded &&
       !player.onElevator &&
       player.punchTimer <= 0 &&
+      ladderContinueLockDir !== -1 &&
       my < -0.60 &&
       absMy > absMx * 1.45 &&
       !isNearAnyFloorLadder(stageDef, player.currentFloorIdx, player.x);
@@ -1047,12 +1085,13 @@ export function updatePlayer(dt) {
       player.coyoteTimer = PLAYER_COYOTE_TIME;
     }
 
-    // ジャンプ発火
+    // ジャンプ発火（登り切り直後のジャンプ空中掴みを即許可するため連続昇降ロックを解除）
     if (player.jumpBufferTimer > 0 && player.coyoteTimer > 0 && canJumpAndLadder) {
       player.vy = PLAYER_JUMP_VY;
       player.grounded = false;
       player.onElevator = null;
       clearDownGesture();
+      ladderContinueLockDir = 0;
       player.coyoteTimer = 0;
       player.jumpBufferTimer = 0;
       player.wasFalling = false;

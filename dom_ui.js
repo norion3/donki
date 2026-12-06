@@ -1,11 +1,9 @@
 /**
  * dom_ui.js
- * @version v1.9 (Slow Float Cleanup Sync, Friend-Follow Abduction HELP!, Residual Quip Clear & Score Y-Stacking - Phase 3)
+ * @version v1.10 (100m Loop-Specific Subtle 2-Line Celebration Float Tone - Phase 4)
  * @changes
- *   - 全フローティングトーンの cleanupMs を style.js v1.8 のゆっくり尺へ同期（通常スコア 1220ms / clearbonus・nodmgbonus 1960ms / goalpink 1920ms / quippink・quiprose 2860ms / panicquip 1820ms / clearheart 2020ms / brokenheart 1420ms / clearhearthold 5000ms維持）
- *   - 連れ去られ追従 HELP! 用の abducthelp トーン（align-right・cleanupMs 1220ms）および follow: 'friend'（world3D.friendGroup 追従・非表示および HUD 下端到達時の自動非表示）を追加
- *   - clearheart / clearhearthold 生成時に残留中のプレイ中台詞（.is-quip）を自動クリアするガードを追加
- *   - 非追従スコア表示に対して近接 Y 自動スタッキング（X差<52px かつ Y差<22px・直近 650ms・最大 2 段 -22px・minY クランプ付）を追加
+ *   - 100m クリア専用のループ別 2 行お祝い定義テーブル（Loop 1〜5＋Loop 6 以降動的 LOOP N CLEAR）および安全解決ヘルパー resolveLoopCelebrateContent() を追加
+ *   - flushFloatTextQueue() へ loopcelebrate トーン（.float-celebrate is-loop-1〜6・XSS 安全な 2 span 構築・cleanupMs 2420ms・3D 追従・実測幅クランプ・残留 .is-quip 自動クリア）を追加
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -233,6 +231,15 @@ const SCORE_STACK_DX_PX = 52;
 const SCORE_STACK_DY_PX = 22;
 const SCORE_STACK_STEP_PX = 22;
 const SCORE_STACK_MAX_LEVEL = 2;
+
+/** 100m クリア専用・控えめ 2 行ループ別お祝い定義テーブル（Loop 1〜5・Loop 6 以降は動的生成） */
+const LOOP_CELEBRATE_PRESETS = Object.freeze([
+  Object.freeze({ sub: 'LOOP 1 CLEAR',    main: 'CONGRATULATIONS!', loopClass: 'is-loop-1' }),
+  Object.freeze({ sub: 'LOOP 2 CLEAR',    main: 'GREAT JOB!',       loopClass: 'is-loop-2' }),
+  Object.freeze({ sub: 'LOOP 3 CLEAR',    main: 'WONDERFUL!',       loopClass: 'is-loop-3' }),
+  Object.freeze({ sub: 'LOOP 4 CLEAR',    main: 'FANTASTIC!',       loopClass: 'is-loop-4' }),
+  Object.freeze({ sub: 'MAX LEVEL CLEAR', main: 'MASTER CLEAR!',    loopClass: 'is-loop-5' })
+]);
 
 /* ============================================================================
  * 3. 自律 DOM マウント（mountDOM：main.js 冒頭で injectStyles() 直後に同期実行）
@@ -1022,6 +1029,26 @@ export function closeDebugPanel() {
  * ========================================================================== */
 
 /**
+ * 100m クリア周回数から控えめ 2 行お祝い表示内容（sub / main / loopClass）を安全解決
+ * @param {string|number} rawLoopText
+ * @returns {{sub: string, main: string, loopClass: string}}
+ */
+function resolveLoopCelebrateContent(rawLoopText) {
+  const parsed = parseInt(String(rawLoopText ?? ''), 10);
+  const fallbackLoop = Math.max(1, Math.floor(safeFinite(gameState.loop, 1)));
+  const loopNum = Number.isFinite(parsed) && parsed >= 1 ? parsed : fallbackLoop;
+
+  if (loopNum <= LOOP_CELEBRATE_PRESETS.length) {
+    return LOOP_CELEBRATE_PRESETS[loopNum - 1];
+  }
+  return {
+    sub: `LOOP ${loopNum} CLEAR`,
+    main: 'TRUE HERO!',
+    loopClass: 'is-loop-6'
+  };
+}
+
+/**
  * 1文字可変アーケード装飾（.quip-char / .quip-space）を XSS 安全な DOM ノードで構築
  * @param {HTMLElement} el
  * @param {string} text
@@ -1149,7 +1176,7 @@ function applyClampedFloatPosition(target, rawX, rawY, visible) {
 }
 
 /**
- * 滞在型フローティング要素（台詞・クリアボーナス・ハート・follow:'boss' / follow:'friend'）の画面座標を毎描画フレーム再投影追従
+ * 滞在型フローティング要素（台詞・クリアボーナス・ハート・お祝い・follow:'boss' / follow:'friend'）の画面座標を毎描画フレーム再投影追従
  * @param {HTMLElement} layer
  */
 function updateTrackedFloatPositions(layer) {
@@ -1239,7 +1266,7 @@ function resolveStackedScoreY(rawX, rawY, nowMs) {
 
 /**
  * Tier 3 が pendingFloatTextQueue へ予約したフローティング要素を 3 パスバッチで生成・描画し、
- * 滞在型ノード（台詞・クリアボーナス・クリアハート・割れハート・拉致追従HELP!）の3D座標追従を毎描画フレーム更新する
+ * 滞在型ノード（台詞・クリアボーナス・クリアハート・割れハート・拉致追従HELP!・100mループ別お祝い）の3D座標追従を毎描画フレーム更新する
  */
 export function flushFloatTextQueue() {
   const layer = uiRefs.floatLayer;
@@ -1273,10 +1300,11 @@ export function flushFloatTextQueue() {
       rawTone === 'clearheart' ||
       rawTone === 'clearhearthold' ||
       rawTone === 'brokenheart';
-    if (!item.text && !isHeartKind) continue;
+    const isLoopCelebrate = rawTone === 'loopcelebrate';
+    if (!item.text && !isHeartKind && !isLoopCelebrate) continue;
 
-    // ゴール到達時のハート生成タイミングで残留中のプレイ中台詞（.is-quip）を自動クリア
-    if (rawTone === 'clearheart' || rawTone === 'clearhearthold') {
+    // ゴール到達時のハート・100m お祝い生成タイミングで残留中のプレイ中台詞（.is-quip）を自動クリア
+    if (rawTone === 'clearheart' || rawTone === 'clearhearthold' || isLoopCelebrate) {
       clearResidualAmbientQuips();
     }
 
@@ -1341,6 +1369,19 @@ export function flushFloatTextQueue() {
       el.className = 'float-text tone-pink is-goal-quip quip-goal';
       populateDecoratedQuipChars(el, item.text, 'goal');
       cleanupMs = 1920;
+      shouldTrack = true;
+    } else if (isLoopCelebrate) {
+      const cfg = resolveLoopCelebrateContent(item.text);
+      el.className = `float-celebrate ${cfg.loopClass}`;
+      const subSpan = document.createElement('span');
+      subSpan.className = 'celebrate-sub';
+      subSpan.textContent = cfg.sub;
+      const mainSpan = document.createElement('span');
+      mainSpan.className = 'celebrate-main';
+      mainSpan.textContent = cfg.main;
+      el.appendChild(subSpan);
+      el.appendChild(mainSpan);
+      cleanupMs = 2420;
       shouldTrack = true;
     } else if (rawTone === 'panicquip' || rawTone === 'panicquipl' || rawTone === 'panicquipr') {
       align = rawTone === 'panicquipl' ? 'left' : (rawTone === 'panicquipr' ? 'right' : 'center');
