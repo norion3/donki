@@ -1,10 +1,13 @@
 /**
  * player_ctrl.js
- * @version v1.14 (Ladder Grab Radius Calibration, Continuous-Climb Hold Lock & Safe Down-Gesture Guard - Phase 6)
+ * @version v1.15 (Punch Reach/Multi-Hit, Hyper Fall-Damage, Ladder Jump Facing, Conveyor Climb Relax, 100m PERFECT Bonus & Particle Z Sync - Phase 8)
  * @changes
- *   - はしご吸着半径と下ボタンジェスチャー抑止半径を定数化（LADDER_GRAB_RADIUS_X = 0.54 / LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64）し、近接する上下はしごの物理分離と自然な掴みやすさを両立
- *   - 上下押しっぱなしによる意図せぬ連続昇降を防止する ladderContinueLockDir（+1: 上方向ロック / -1: 下方向ロック）を登り切り・降り切り・横スムーズ離脱へ導入し、入力緩和・横移行・ジャンプ発火・途中ジャンプ脱出・全状態リセット時に確実に 0 へ解除
- *   - wantDownGesture 条件へ ladderContinueLockDir !== -1 を追加し、50m 降り切り直後のコンベア押し流し中の誤ジェスチャー暴発を防止
+ *   - getPunchHitbox() のパンチ判定リーチを適正化（中心 +0.58・通常 rx = 0.82 / ハイパー rx = 1.12 / ry = 0.70）し、パンチ発火時に stageRuntime.punchHitCount = 0 へリセット（100m 杭抜きパンチヒット時も !isFinalRivet 条件で加算し 2 体目以降 DOUBLE HIT! / MULTI HIT! +100 固定加点）
+ *   - ハイパー電池中の高所落下・奈落ダメージを有効化（hurtPlayer() および updatePlayer() 内着地判定 2 箇所の計 3 箇所を統一修正）
+ *   - はしごジャンプ脱出時に横入力があれば player.facing を即時更新し、脱出直後の誤方向パンチを解消
+ *   - 50m コンベア向き・速度（currentConveyorDir / currentConveyorVx）を先行取得し、外側＋内側ゲート整合のもとコンベア逆らい登り＆中心付近（|x - lad.x| < 0.44・非ロック時）のみ角度比ゲートを 0.54 へ緩和
+ *   - triggerRivetCollapseClear() にて healPlayerOnLoopClear() 前に全快判定を行い、HP 満タン無傷時は 2 段目を 1 行統合の PERFECT +1000!、被弾あり全快時は FULL HP +500! へ昇格
+ *   - 安全復帰・被弾・100m 杭パーティクルの Z 座標を現在 Z（player.z / Z_LAYERS.PLAYER / Z_LAYERS.RIVET）へ同期
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -191,10 +194,10 @@ export function getPunchHitbox() {
   }
   const isPower = gameState.powerTimer > 0;
   box.active = true;
-  box.x = player.x + player.facing * 0.72;
+  box.x = player.x + player.facing * 0.58;
   box.y = player.y + 0.55;
-  box.rx = isPower ? 1.38 : 1.05;
-  box.ry = 0.76;
+  box.rx = isPower ? 1.12 : 0.82;
+  box.ry = 0.70;
   return box;
 }
 
@@ -351,7 +354,7 @@ function warpPlayerToSafeRecovery() {
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, Z_LAYERS.PLAYER);
   }
-  spawnParticles(player.x, player.y + 0.5, 0, 0x38bdf8, 12, 4.2);
+  spawnParticles(player.x, player.y + 0.5, Z_LAYERS.PLAYER, 0x38bdf8, 12, 4.2);
 }
 
 /**
@@ -429,17 +432,10 @@ export function hurtPlayer(knockDir = 0, options = {}) {
   const isFallDamage = Boolean(options.isFallDamage);
   const fromAbyss = Boolean(options.fromAbyss);
   const isTimeout = Boolean(options.isTimeout);
-  const isPower = gameState.powerTimer > 0;
 
-  // 点滅無敵＆ハイパー電池無敵の扱い（タイムアウトのみ無敵貫通）
+  // 点滅無敵の扱い（タイムアウトのみ無敵貫通・ハイパー電池中でも高所落下／奈落ダメージは有効）
   if (!isTimeout) {
     if (player.invulnTimer > 0) {
-      if (fromAbyss) {
-        warpPlayerToSafeRecovery();
-      }
-      return;
-    }
-    if (isPower && (isFallDamage || fromAbyss)) {
       if (fromAbyss) {
         warpPlayerToSafeRecovery();
       }
@@ -451,13 +447,14 @@ export function hurtPlayer(knockDir = 0, options = {}) {
   gameState.hp = Math.max(0, gameState.hp - 1);
   gameState.hudDirty = true;
 
+  const pz = safeFinite(player.z, Z_LAYERS.PLAYER);
   if (isFallDamage || fromAbyss) {
     sound.playFallDamage();
-    spawnParticles(player.x, Math.max(0, player.y + 0.4), 0, 0xfb7185, 16, 5.2);
+    spawnParticles(player.x, Math.max(0, player.y + 0.4), pz, 0xfb7185, 16, 5.2);
     enqueueFloatText(player.x, Math.max(0.6, player.y + 0.4), options.label || 'FALL -1', 'rose');
   } else {
     sound.playHurt();
-    spawnParticles(player.x, player.y + 0.5, 0, 0xf43f5e, 14, 5.0);
+    spawnParticles(player.x, player.y + 0.5, pz, 0xf43f5e, 14, 5.0);
     enqueueFloatText(player.x, player.y + 0.45, options.label || 'OUCH!', 'rose');
   }
 
@@ -589,20 +586,41 @@ export function triggerRivetCollapseClear() {
   gameState.shakeTimer = 0.42;
   gameState.hudDirty = true;
 
-  // 周回別周回クリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従） ＋ HP+1回復
+  // 周回別周回クリア基礎点 ＋ 有効な残タイムボーナス（タイム切れ再充填時は0、ハイパー2倍対象外・3D追従） ＋ 回復前全快判定ボーナス
   const extraLoops = Math.max(0, Math.floor(safeFinite(gameState.loop, 1)) - 1);
   const loopBase = SCORE_VALUES.LOOP_CLEAR_BONUS + extraLoops * SCORE_VALUES.LOOP_CLEAR_LOOP_STEP;
   const timeBonus = stageRuntime.timedOutInStage ? 0 : Math.max(0, Math.floor(gameState.bonusTimer));
   const loopBonus = loopBase + timeBonus;
   addScore(loopBonus, bossCtrl.x, bossCtrl.y + 0.85, `LOOP CLEAR +${loopBonus}!`, 'clearbonus', false);
 
-  // 無傷クリア時：ノーダメージボーナスを全体引き視点でも完全非重複な上段位置（bossCtrl.y + 1.75）で加算表示（3D追従）
-  if (!stageRuntime.tookDamageInStage) {
+  // healPlayerOnLoopClear() 実行前に全快判定し、2 段目を最大 1 行で非重複表示（無傷＋全快は PERFECT +1000! へ統合）
+  const isNoDamage = !stageRuntime.tookDamageInStage;
+  const isFullHpBeforeHeal = gameState.hp >= gameState.maxHp;
+  if (isNoDamage && isFullHpBeforeHeal) {
+    const perfectBonus = SCORE_VALUES.NO_DAMAGE_BONUS + SCORE_VALUES.FULL_HP_BONUS;
+    addScore(
+      perfectBonus,
+      bossCtrl.x,
+      bossCtrl.y + 1.75,
+      `PERFECT +${perfectBonus}!`,
+      'nodmgbonus',
+      false
+    );
+  } else if (isNoDamage) {
     addScore(
       SCORE_VALUES.NO_DAMAGE_BONUS,
       bossCtrl.x,
       bossCtrl.y + 1.75,
       `NO DAMAGE +${SCORE_VALUES.NO_DAMAGE_BONUS}!`,
+      'nodmgbonus',
+      false
+    );
+  } else if (isFullHpBeforeHeal) {
+    addScore(
+      SCORE_VALUES.FULL_HP_BONUS,
+      bossCtrl.x,
+      bossCtrl.y + 1.75,
+      `FULL HP +${SCORE_VALUES.FULL_HP_BONUS}!`,
       'nodmgbonus',
       false
     );
@@ -644,7 +662,7 @@ export function triggerRivetCollapseClear() {
   if (world3D.playerAura) world3D.playerAura.visible = false;
   releaseAllInputsSafe();
 
-  // 6F 着地後にゴールジェスチャー＆ヒロイン英語メッセージを発火するため初期化
+  // 6F 着地後にゴールジェスチャー＆ループ別お祝いメッセージを発火するため初期化
   initRivetReunionState();
   if (world3D.bossAnim) {
     world3D.bossAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 0.9, fade: 0.06, force: true });
@@ -675,7 +693,7 @@ function updateRivetHoleDelays(dt) {
       if (plugGroup) {
         plugGroup.visible = false;
       }
-      spawnParticles(r.x, r.y - 0.12, 0, 0xfde047, 8, 3.6);
+      spawnParticles(r.x, r.y - 0.12, Z_LAYERS.RIVET, 0xfde047, 8, 3.6);
     } else if (plugGroup) {
       // 遅延崩落中のプラグ点滅予告（視覚と物理を100%一致）
       plugGroup.visible = Math.floor(r.holeDelay * 24) % 2 === 0;
@@ -730,7 +748,7 @@ function checkPlayerRivetPull(punchBox) {
     }
 
     sound.playRivetPull();
-    spawnParticles(r.x, r.y + 0.18, 0, 0xfef08a, 14, 5.5);
+    spawnParticles(r.x, r.y + 0.18, Z_LAYERS.RIVET, 0xfef08a, 14, 5.5);
     addScore(
       SCORE_VALUES.RIVET_PULL,
       r.x,
@@ -738,6 +756,22 @@ function checkPlayerRivetPull(punchBox) {
       `${stageRuntime.pulledRivetCount}/${totalRivets} +${SCORE_VALUES.RIVET_PULL}`,
       'yellow'
     );
+
+    // パンチによる 1〜7 本目杭抜きは 1 パンチ同時撃破カウンタへ加算（2 体目以降固定 +100）
+    if (hitByPunch && !isFinalRivet) {
+      stageRuntime.punchHitCount += 1;
+      if (stageRuntime.punchHitCount >= 2) {
+        const multiLabel = stageRuntime.punchHitCount === 2 ? 'DOUBLE HIT!' : 'MULTI HIT!';
+        addScore(
+          SCORE_VALUES.DOUBLE_HIT_BONUS,
+          r.x,
+          r.y + 0.72,
+          `${multiLabel} +${SCORE_VALUES.DOUBLE_HIT_BONUS}`,
+          'amber',
+          false
+        );
+      }
+    }
 
     // 8本すべて抜いたら即座にボス大墜落クリア演出へ
     if (isFinalRivet) {
@@ -818,10 +852,11 @@ export function updatePlayer(dt) {
     }
   }
 
-  // パンチ発火（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ）
+  // パンチ発火（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ＆同時撃破カウンタ初期化）
   if (punchBufferTimer > 0 && player.punchCooldown <= 0 && !player.onLadder) {
     punchBufferTimer = 0;
     clearDownGesture(true);
+    stageRuntime.punchHitCount = 0;
     player.punchTimer = PLAYER_PUNCH_DURATION;
     player.punchCooldown = PLAYER_PUNCH_COOLDOWN;
     sound.playPunch();
@@ -845,21 +880,47 @@ export function updatePlayer(dt) {
     }
   }
 
+  // 50m 反転コンベアの現在向き・押し流し速度を先行取得（はしご吸着緩和と通常移動の両方で参照）
+  let currentConveyorDir = 0;
+  let currentConveyorVx = 0;
+  if (player.grounded && !player.onLadder && !player.onElevator && stageRuntime.conveyorStates.length > 0) {
+    for (let i = 0; i < stageRuntime.conveyorStates.length; i++) {
+      const cs = stageRuntime.conveyorStates[i];
+      if (cs.floorIdx === player.currentFloorIdx) {
+        currentConveyorDir = cs.dir;
+        currentConveyorVx = cs.dir * cs.speed;
+        break;
+      }
+    }
+  }
+
   // --------------------------------------------------------------------------
-  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・35.8°角度比ゲート＋連続昇降ロック付）
+  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・コンベア逆らい登り緩和＋連続昇降ロック付）
   // --------------------------------------------------------------------------
+  const isFightingConveyorClimb =
+    currentConveyorDir !== 0 &&
+    my > 0.48 &&
+    mx * currentConveyorDir < -0.15 &&
+    ladderContinueLockDir !== 1;
+  const outerLadderRatio = isFightingConveyorClimb ? 0.54 : 0.72;
+
   if (
     !player.onLadder &&
     canJumpAndLadder &&
     absMy > 0.48 &&
-    absMy >= absMx * 0.72 &&
+    absMy >= absMx * outerLadderRatio &&
     player.vy <= 1.2
   ) {
+    const passStandardAngle = absMy >= absMx * 0.72;
     const ladders = stageDef.ladders;
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
       if (ladderRegrabCooldown > 0 && lad === lastExitedLadder) continue;
-      if (Math.abs(player.x - lad.x) >= LADDER_GRAB_RADIUS_X) continue;
+      const distToLadderX = Math.abs(player.x - lad.x);
+      if (distToLadderX >= LADDER_GRAB_RADIUS_X) continue;
+
+      const passConveyorRelaxedClimb = isFightingConveyorClimb && distToLadderX < 0.44;
+      if (!passStandardAngle && !passConveyorRelaxedClimb) continue;
 
       const curTopY = getLadderCurrentTopY(lad, simTimeSec);
       const topConnected = isLadderConnectedToTop(lad, simTimeSec);
@@ -884,8 +945,9 @@ export function updatePlayer(dt) {
         break;
       }
 
-      // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる）
+      // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる・通常角度比 0.72 必須）
       if (
+        passStandardAngle &&
         ladderContinueLockDir !== -1 &&
         my < -0.48 &&
         topConnected &&
@@ -937,6 +999,9 @@ export function updatePlayer(dt) {
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 0;
       player.vx = mx * 4.4;
+      if (absMx > 0.10) {
+        player.facing = mx > 0 ? 1 : -1;
+      }
       player.jumpBufferTimer = 0;
       player.fallStartY = player.y;
 
@@ -1069,17 +1134,8 @@ export function updatePlayer(dt) {
       }
     }
 
-    // 50m 反転コンベアの押し流し速度を算出
-    let conveyorVx = 0;
-    if (player.grounded && !player.onElevator && stageRuntime.conveyorStates.length > 0) {
-      for (let i = 0; i < stageRuntime.conveyorStates.length; i++) {
-        const cs = stageRuntime.conveyorStates[i];
-        if (cs.floorIdx === player.currentFloorIdx) {
-          conveyorVx = cs.dir * cs.speed;
-          break;
-        }
-      }
-    }
+    // 50m 反転コンベアの押し流し速度（先行取得値を再利用）
+    const conveyorVx = currentConveyorVx;
 
     if (player.grounded) {
       player.coyoteTimer = PLAYER_COYOTE_TIME;
@@ -1235,8 +1291,8 @@ export function updatePlayer(dt) {
         ladderCeilingBlockFloorIdx = -1;
         landedOnSolidFloor = true;
 
-        // 高所落下ダメージ判定（離陸点基準 >= 2.30 ユニット・点滅無敵＆ハイパー無敵時はノーダメージ）
-        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && !isPower && player.invulnTimer <= 0) {
+        // 高所落下ダメージ判定（離陸点基準 >= 2.30 ユニット・点滅無敵時のみノーダメージ／ハイパー中も有効）
+        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0) {
           hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
           return;
         }
@@ -1294,7 +1350,7 @@ export function updatePlayer(dt) {
       player.fallStartY = f0Y;
       ladderCeilingBlockFloorIdx = -1;
 
-      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && !isPower && player.invulnTimer <= 0) {
+      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0) {
         hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
         return;
       }

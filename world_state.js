@@ -1,9 +1,8 @@
 /**
  * world_state.js
- * @version v1.5 (Z_LAYERS Initial Depth Sync & Battery Guide-Ring Strong-Ref Purge - Phase 4)
+ * @version v1.6 (Stage Coins Remaining & Single-Punch Multi-Hit Counter - Phase 2)
  * @changes
- *   - constants.js から Z_LAYERS をインポートし、player / bossCtrl の初期 Z および prepareStageState() の初期値を player.z = Z_LAYERS.PLAYER / bossCtrl.z = Z_LAYERS.BOSS へ統一
- *   - clearArrayInPlace() および swapRemoveAt() の強参照切断対象へ _guideRing と _guideRingRoot を追加
+ *   - stageRuntime へ初期配置コイン残数 stageCoinsRemaining（prepareStageState() で def.coins.length 初期化）および 1 パンチ内同時撃破カウンタ punchHitCount を追加し、purgeWorldState() / prepareStageState() で確実にリセット
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -178,6 +177,11 @@ export const stageRuntime = {
   tookDamageInStage: false,
   timedOutInStage: false,
   spawnedScoreCount: 0,
+
+  /** 配置コインの残数（ALL COINS +600! 判定用・木箱コインは含まない） */
+  stageCoinsRemaining: 0,
+  /** 1 回のパンチ振り内での同時撃破数（DOUBLE HIT! / MULTI HIT! 判定用） */
+  punchHitCount: 0,
 
   /** ステージ開始直後の初手猶予タイマー（秒：ボス攻撃・スポーナー・タイマー減算を猶予） */
   readyGraceTimer: 0,
@@ -456,6 +460,8 @@ export function resolvePlayerRecoveryPoint() {
 export function purgeWorldState() {
   gameState.sessionId += 1;
   gameState.afterglowTimer = 0;
+  stageRuntime.stageCoinsRemaining = 0;
+  stageRuntime.punchHitCount = 0;
   stageRuntime.readyGraceTimer = 0;
   stageRuntime.rivetTremorTimer = 0;
   clearAllSessionTimers();
@@ -523,6 +529,8 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   stageRuntime.tookDamageInStage = false;
   stageRuntime.timedOutInStage = false;
   stageRuntime.spawnedScoreCount = 0;
+  stageRuntime.stageCoinsRemaining = Array.isArray(def.coins) ? def.coins.length : 0;
+  stageRuntime.punchHitCount = 0;
   stageRuntime.readyGraceTimer = (targetPhase === 'playing') ? STAGE_READY_GRACE_SEC : 0;
   stageRuntime.rivetTremorTimer = 0;
   stageRuntime.jackSpawnTimer = Math.max(0.8, diff.jackInterval * 0.65);

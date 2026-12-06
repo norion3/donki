@@ -1,11 +1,13 @@
 /**
  * entity.js
- * @version v1.9 (Stage 3 Fireball Caps/Floor Limit, 6-Layer Z-Lane Dynamic Separation & Floating Battery Guide-Ring Lock - Phase 9)
+ * @version v1.10 (Barrel Ladder-Drop Rotation Fix, Loop-Scaled Power/Drop/Chase, Multi-Hit Punch, All-Coins Bonus & Particle Z Sync - Phase 9)
  * @changes
- *   - constants.js から Z_LAYERS をインポートし、タル・エネルギー缶・バウンドジャッキ・巡回敵／トゲ敵・火の玉・ピックアップの基準 Z を 6 層 Z レーンへ統一
- *   - ゼロアロケーションの同フロア近接判定と expLerp による動的 Z 分離をタル・缶・巡回敵・火の玉へ実装し、2 体・3 重重なりでも鉄骨デッキ内で完全非貫通を維持
- *   - updateFireballs() にてステージ別火の玉上限（fbCfg.maxCountL1 / fbCfg.maxCountCap）および上層侵入制限（fbCfg.maxFloorIdx）を参照するよう拡張（75m の L1 最大 1 体・L2〜L5 最大 2 体・5F ジャッキ回廊侵入遮断を実現、他面影響ゼロ）
- *   - updateCratesAndPickups() にて空中浮遊ハイパー電池の床面ガイドリング（battery-guide-ring）の参照キャッシュおよびボビング逆相殺固定を実装
+ *   - updateBarrels() におけるはしご直下落下時の樽回転バグを修正（rotation.x を常に 0 固定とし、onLadderDrop 中は rotation.y を Math.PI * 0.5 へ expLerp しつつ rotation.z += dt * 10.5 で横長縦転がり、着地後は rotation.y を 0 へ滑らか復帰）
+ *   - updateCratesAndPickups() にてハイパー電池取得時の持続時間を周回別 diff.powerDuration（フォールバック POWER_UP_DURATION）へ同期
+ *   - 25m タルのはしご直下落下率へ周回倍率 diff.barrelLadderDropMul・下階狙い落とし（+0.12）・昇降中直撃緩和（-0.10・[0.08, 0.55] クランプ）を適用し、updateFireballs() の追跡率へ diff.fireballChaseProb を適用
+ *   - 1 パンチ同時複数撃破ヘルパー registerPunchHit()（2 体目 DOUBLE HIT! / 3 体目以降 MULTI HIT! 固定 +100・無限湧きは awarded > 0 限定・木箱は hitByPunch 限定）を追加
+ *   - 木箱ドロップコインへ fromCrate = true を付与し、初期配置コイン全回収時の ALL COINS +600!（最終枚のみ playLoopCelebrate() 単体再生＋金粒子 10 粒）を追加
+ *   - 各エンティティの破壊・弾かれ・取得・補充・ウェーブパーティクルの Z 座標を現在 Z（Z_LAYERS）へ同期
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -88,7 +90,7 @@ const RIVET_WAVE_TIER_STEP_SEC = 0.13;
 const RIVET_WAVE_PULSE_DUR_SEC = 0.24;
 
 /* ============================================================================
- * 0. 共通ヘルパー（同フロア近接 Z 回避・無限湧き 1個体1得点・滞空コンボ・安全パンチ反動）
+ * 0. 共通ヘルパー（同フロア近接 Z 回避・1パンチ同時撃破・無限湧き 1個体1得点・滞空コンボ・安全パンチ反動）
  * ========================================================================== */
 
 /**
@@ -186,6 +188,26 @@ function hasSameFloorFireballNear(floorIdx, x, threshold) {
     }
   }
   return false;
+}
+
+/**
+ * 1 回のパンチ振り内での同時複数撃破を記録し、2 体目以降へ固定 +100 ボーナスを加算する
+ * @param {number} wx
+ * @param {number} wy
+ */
+function registerPunchHit(wx, wy) {
+  stageRuntime.punchHitCount += 1;
+  if (stageRuntime.punchHitCount >= 2) {
+    const multiLabel = stageRuntime.punchHitCount === 2 ? 'DOUBLE HIT!' : 'MULTI HIT!';
+    addScore(
+      SCORE_VALUES.DOUBLE_HIT_BONUS,
+      wx,
+      wy,
+      `${multiLabel} +${SCORE_VALUES.DOUBLE_HIT_BONUS}`,
+      'amber',
+      false
+    );
+  }
 }
 
 /**
@@ -323,7 +345,14 @@ function updateStageTimers(dt, diff, inReadyGrace) {
           gameState.bonusTickAccum = 0;
           gameState.hudDirty = true;
           sound.playBonus();
-          spawnParticles(player.x, Math.max(0.4, player.y + 0.65), 0.15, 0x38bdf8, 12, 4.6);
+          spawnParticles(
+            player.x,
+            Math.max(0.4, player.y + 0.65),
+            safeFinite(player.z, Z_LAYERS.PLAYER),
+            0x38bdf8,
+            12,
+            4.6
+          );
           enqueueFloatText(
             player.x,
             Math.max(1.05, player.y + 1.05),
@@ -343,7 +372,7 @@ function updateStageTimers(dt, diff, inReadyGrace) {
 }
 
 /* ============================================================================
- * 2. 25m タル更新（転がり・はしご直下落下・オイル炉点火・6層 Z 動的回避・パンチ/跳躍/接触）
+ * 2. 25m タル更新（転がり・はしご直下落下横長縦転がり・オイル炉点火・6層 Z 動的回避・パンチ/跳躍/接触）
  * ========================================================================== */
 
 /**
@@ -357,6 +386,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
   if (entities.barrels.length === 0) return;
   const isPower = gameState.powerTimer > 0;
   const speedMul = diff.barrelSpeedMul;
+  const dropMul = safeFinite(diff && diff.barrelLadderDropMul, 1.0);
 
   for (let i = entities.barrels.length - 1; i >= 0; i--) {
     const b = entities.barrels[i];
@@ -379,12 +409,13 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
         b.vy = 0;
         b.dropBounce = false;
         sound.playBarrelDrop(b.id);
-        spawnParticles(b.x, b.y - 0.3, 0.1, b.isIron ? 0x7dd3fc : 0xe2e8f0, 7, 3.0);
+        spawnParticles(b.x, b.y - 0.3, safeFinite(b.z, Z_LAYERS.HAZARD), b.isIron ? 0x7dd3fc : 0xe2e8f0, 7, 3.0);
       }
     } else if (b.onLadderDrop) {
       b.vy -= 14.5 * dt;
       b.y += b.vy * dt;
-      if (b.mesh) b.mesh.rotation.x += dt * 8.0;
+      // 横長姿勢（rotation.y = π/2・rotation.x = 0）で丸い胴体がハシゴ横木を縦転がり落下
+      if (b.mesh) b.mesh.rotation.z += dt * 10.5;
 
       const targetFl = stageDef.floors[b.floorIdx - 1];
       if (targetFl) {
@@ -429,7 +460,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
       b.y = getFloorY(fl, b.x) + 0.36;
       if (b.mesh) b.mesh.rotation.z -= (b.vx / 0.36) * dt;
 
-      // はしご直下落下判定（同一はしごにつき1回のみ抽選：フレームレート完全非依存）
+      // はしご直下落下判定（同一はしご1回のみ・周回倍率＋下階狙い落とし＋昇降中直撃緩和）
       if (b.floorIdx > 0) {
         const ladders = stageDef.ladders;
         for (let l = 0; l < ladders.length; l++) {
@@ -438,7 +469,13 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
           if (Math.abs(b.x - lad.x) < 0.14) {
             if (b.lastLadder !== lad) {
               b.lastLadder = lad;
-              const dropChance = b.isIron ? 0.30 : 0.20;
+              let dropChance = (b.isIron ? 0.30 : 0.20) * dropMul;
+              if (player.onLadder === lad) {
+                dropChance -= 0.10;
+              } else if (player.currentFloorIdx < b.floorIdx && Math.abs(player.x - lad.x) < 1.8) {
+                dropChance += 0.12;
+              }
+              dropChance = clamp(dropChance, 0.08, 0.55);
               if (Math.random() < dropChance) {
                 b.onLadderDrop = true;
                 b.x = lad.x;
@@ -455,7 +492,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
         const furnace = stageDef.furnaces[0];
         if (b.x <= furnace.x + 0.35) {
           b.alive = false;
-          spawnParticles(furnace.x, furnace.y + 0.95, 0.1, 0xf97316, 12, 4.8);
+          spawnParticles(furnace.x, furnace.y + 0.95, Z_LAYERS.FURNACE, 0xf97316, 12, 4.8);
           if (entities.fireballs.length < diff.fireballMax) {
             spawnFireballEntity(0, furnace.x + 0.35, stageDef, diff.fireballSpeedMul);
           }
@@ -499,32 +536,44 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
       }
     }
     b.z = expLerp(safeFinite(b.z, Z_LAYERS.HAZARD), targetBarrelZ, b.onLadderDrop ? 22 : 18, dt);
-    if (b.mesh) b.mesh.position.set(b.x, b.y, b.z);
+    if (b.mesh) {
+      b.mesh.position.set(b.x, b.y, b.z);
+      // 平たい面が床を向くバグを物理遮断（rotation.x = 0 固定・はしご落下中のみ横長 π/2 へ滑らか転換）
+      b.mesh.rotation.x = 0;
+      b.mesh.rotation.y = expLerp(b.mesh.rotation.y, b.onLadderDrop ? Math.PI * 0.5 : 0, 24, dt);
+    }
 
     // 1) パンチとの衝突判定
     if (punchBox.active && intersectsPointBox2D(b.x, b.y, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
+      const bz = safeFinite(b.z, Z_LAYERS.HAZARD);
       if (!b.isIron || isPower) {
-        const basePts = b.isIron ? SCORE_VALUES.SMASH_IRON_BARREL : SCORE_VALUES.SMASH_WOOD_BARREL;
-        awardSpawnedEntityScore(
+        const bx = b.x;
+        const by = b.y;
+        const isIron = b.isIron;
+        const basePts = isIron ? SCORE_VALUES.SMASH_IRON_BARREL : SCORE_VALUES.SMASH_WOOD_BARREL;
+        const awarded = awardSpawnedEntityScore(
           b,
           basePts,
           isPower,
-          b.x,
-          b.y,
-          b.isIron ? 'IRON SMASH!' : 'SMASH!',
-          b.isIron ? 'yellow' : 'amber',
+          bx,
+          by,
+          isIron ? 'IRON SMASH!' : 'SMASH!',
+          isIron ? 'yellow' : 'amber',
           true
         );
+        if (awarded > 0) {
+          registerPunchHit(bx, by + 0.42);
+        }
         removeEntityMesh(b.mesh);
         swapRemoveAt(entities.barrels, i);
         sound.playSmash();
         gameState.hitstopTimer = 0.045;
         gameState.shakeTimer = 0.12;
-        spawnParticles(b.x, b.y, 0, b.isIron ? 0x38bdf8 : 0xd97706, 16, 6.2);
+        spawnParticles(bx, by, bz, isIron ? 0x38bdf8 : 0xd97706, 16, 6.2);
         continue;
       } else {
         sound.playClang();
-        spawnParticles(b.x, b.y, 0.2, 0x7dd3fc, 6, 4.0);
+        spawnParticles(b.x, b.y, bz, 0x7dd3fc, 6, 4.0);
         enqueueFloatText(b.x, b.y + 0.32, 'HARD!', 'sky');
         applySafePunchRecoil(stageDef);
       }
@@ -545,12 +594,15 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
     const dy = Math.abs((player.y + 0.45) - b.y);
     if (dx < 0.52 && dy < 0.52) {
       if (isPower) {
+        const bx = b.x;
+        const by = b.y;
+        const bz = safeFinite(b.z, Z_LAYERS.HAZARD);
         const basePts = b.isIron ? SCORE_VALUES.SMASH_IRON_BARREL : SCORE_VALUES.SMASH_WOOD_BARREL;
-        awardSpawnedEntityScore(b, basePts, isPower, b.x, b.y, 'POWER!', 'yellow', true);
+        awardSpawnedEntityScore(b, basePts, isPower, bx, by, 'POWER!', 'yellow', true);
         removeEntityMesh(b.mesh);
         swapRemoveAt(entities.barrels, i);
         sound.playSmash();
-        spawnParticles(b.x, b.y, 0, 0xfacc15, 14, 6.0);
+        spawnParticles(bx, by, bz, 0xfacc15, 14, 6.0);
         continue;
       } else {
         hurtPlayer(player.x < b.x ? -1 : 1);
@@ -670,7 +722,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
           const fn = stageDef.furnaces[f];
           if (can.floorIdx === fn.floorIdx && Math.abs(can.x - fn.x) < 0.45) {
             can.alive = false;
-            spawnParticles(fn.x, fn.y + 0.95, 0.1, 0xf97316, 12, 4.6);
+            spawnParticles(fn.x, fn.y + 0.95, Z_LAYERS.FURNACE, 0xf97316, 12, 4.6);
             if (entities.fireballs.length < diff.fireballMax) {
               spawnFireballEntity(fn.floorIdx, fn.x + (Math.random() < 0.5 ? -0.5 : 0.5), stageDef, diff.fireballSpeedMul);
             }
@@ -717,13 +769,19 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
 
     // パンチ破壊
     if (punchBox.active && intersectsPointBox2D(can.x, can.y + 0.34, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
-      awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, can.x, can.y + 0.35, 'SMASH!', 'amber', true);
+      const cx = can.x;
+      const cy = can.y;
+      const cz = safeFinite(can.z, Z_LAYERS.HAZARD);
+      const awarded = awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, cx, cy + 0.35, 'SMASH!', 'amber', true);
+      if (awarded > 0) {
+        registerPunchHit(cx, cy + 0.75);
+      }
       removeEntityMesh(can.mesh);
       swapRemoveAt(entities.cans, i);
       sound.playSmash();
       gameState.hitstopTimer = 0.04;
       gameState.shakeTimer = 0.10;
-      spawnParticles(can.x, can.y + 0.35, 0, 0xf97316, 14, 5.8);
+      spawnParticles(cx, cy + 0.35, cz, 0xf97316, 14, 5.8);
       continue;
     }
 
@@ -739,11 +797,14 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
     // プレイヤー接触判定
     if (Math.abs(player.x - can.x) < 0.50 && Math.abs((player.y + 0.42) - (can.y + 0.34)) < 0.50) {
       if (isPower) {
-        awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, can.x, can.y + 0.35, 'POWER!', 'yellow', true);
+        const cx = can.x;
+        const cy = can.y;
+        const cz = safeFinite(can.z, Z_LAYERS.HAZARD);
+        awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, cx, cy + 0.35, 'POWER!', 'yellow', true);
         removeEntityMesh(can.mesh);
         swapRemoveAt(entities.cans, i);
         sound.playSmash();
-        spawnParticles(can.x, can.y + 0.35, 0, 0xfacc15, 14, 5.8);
+        spawnParticles(cx, cy + 0.35, cz, 0xfacc15, 14, 5.8);
         continue;
       } else {
         hurtPlayer(player.x < can.x ? -1 : 1);
@@ -828,18 +889,24 @@ function updateJacks(dt, stageDef, punchBox) {
 
     // パンチ判定（通常は弾かれ、ハイパー電池中なら粉砕可能）
     if (punchBox.active && intersectsPointBox2D(jk.x, jk.y + 0.36, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
+      const jz = safeFinite(jk.z, Z_LAYERS.HAZARD);
       if (isPower) {
-        awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jk.x, jk.y + 0.35, 'JACK SMASH!', 'yellow', true);
+        const jx = jk.x;
+        const jy = jk.y;
+        const awarded = awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jx, jy + 0.35, 'JACK SMASH!', 'yellow', true);
+        if (awarded > 0) {
+          registerPunchHit(jx, jy + 0.75);
+        }
         removeEntityMesh(jk.mesh);
         swapRemoveAt(entities.jacks, i);
         sound.playSmash();
         gameState.hitstopTimer = 0.045;
         gameState.shakeTimer = 0.12;
-        spawnParticles(jk.x, jk.y + 0.35, 0, 0xfde047, 16, 6.2);
+        spawnParticles(jx, jy + 0.35, jz, 0xfde047, 16, 6.2);
         continue;
       } else {
         sound.playClang();
-        spawnParticles(jk.x, jk.y + 0.35, 0.2, 0xf43f5e, 6, 4.0);
+        spawnParticles(jk.x, jk.y + 0.35, jz, 0xf43f5e, 6, 4.0);
         enqueueFloatText(jk.x, jk.y + 0.55, 'HARD!', 'rose');
         applySafePunchRecoil(stageDef);
       }
@@ -857,11 +924,14 @@ function updateJacks(dt, stageDef, punchBox) {
     // プレイヤー接触判定（0.42×0.42 へ緩和）
     if (Math.abs(player.x - jk.x) < 0.42 && Math.abs((player.y + 0.45) - (jk.y + 0.36)) < 0.42) {
       if (isPower) {
-        awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jk.x, jk.y + 0.35, 'POWER!', 'yellow', true);
+        const jx = jk.x;
+        const jy = jk.y;
+        const jz = safeFinite(jk.z, Z_LAYERS.HAZARD);
+        awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jx, jy + 0.35, 'POWER!', 'yellow', true);
         removeEntityMesh(jk.mesh);
         swapRemoveAt(entities.jacks, i);
         sound.playSmash();
-        spawnParticles(jk.x, jk.y + 0.35, 0, 0xfacc15, 16, 6.0);
+        spawnParticles(jx, jy + 0.35, jz, 0xfacc15, 16, 6.0);
         continue;
       } else {
         hurtPlayer(player.x < jk.x ? -1 : 1);
@@ -956,14 +1026,19 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
 
     // 1) パンチ撃破
     if (punchBox.active && intersectsPointBox2D(en.x, en.y + 0.45, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
+      const ex = en.x;
+      const ey = en.y;
+      const ez = safeFinite(en.z, Z_LAYERS.ENEMY);
+      const isSpiky = en.type === 'spiky';
       removeEntityMesh(en.mesh);
       swapRemoveAt(entities.enemies, i);
       sound.playSmash();
       gameState.hitstopTimer = 0.05;
       gameState.shakeTimer = 0.14;
-      spawnParticles(en.x, en.y + 0.4, 0, en.type === 'spiky' ? 0xc084fc : 0x34d399, 18, 6.5);
-      const pts = en.type === 'spiky' ? SCORE_VALUES.KO_SPIKY : SCORE_VALUES.KO_WALKER;
-      addScore(pts, en.x, en.y + 0.35, `KO! +${pts}`, 'amber');
+      spawnParticles(ex, ey + 0.4, ez, isSpiky ? 0xc084fc : 0x34d399, 18, 6.5);
+      const pts = isSpiky ? SCORE_VALUES.KO_SPIKY : SCORE_VALUES.KO_WALKER;
+      addScore(pts, ex, ey + 0.35, `KO! +${pts}`, 'amber');
+      registerPunchHit(ex, ey + 0.75);
       continue;
     }
 
@@ -972,15 +1047,20 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     const dy = (player.y + 0.35) - (en.y + 0.40);
     if (dx < 0.60 && Math.abs(dy) < 0.56) {
       const isStomp = player.vy < -0.5 && player.y > en.y + 0.30;
+      const ez = safeFinite(en.z, Z_LAYERS.ENEMY);
       if (isPower) {
+        const ex = en.x;
+        const ey = en.y;
         const pts = en.type === 'spiky' ? SCORE_VALUES.KO_SPIKY : SCORE_VALUES.KO_WALKER;
         removeEntityMesh(en.mesh);
         swapRemoveAt(entities.enemies, i);
         sound.playSmash();
-        spawnParticles(en.x, en.y + 0.4, 0, 0xfacc15, 16, 6.0);
-        addScore(pts, en.x, en.y + 0.35, `POWER KO! +${pts}`, 'yellow');
+        spawnParticles(ex, ey + 0.4, ez, 0xfacc15, 16, 6.0);
+        addScore(pts, ex, ey + 0.35, `POWER KO! +${pts}`, 'yellow');
         continue;
       } else if (isStomp && en.type === 'walker') {
+        const ex = en.x;
+        const ey = en.y;
         removeEntityMesh(en.mesh);
         swapRemoveAt(entities.enemies, i);
         player.vy = PLAYER_STOMP_VY;
@@ -988,13 +1068,13 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
         player.fallStartY = player.y;
         sound.playStomp();
         gameState.hitstopTimer = 0.04;
-        spawnParticles(en.x, en.y + 0.3, 0, 0x34d399, 14, 5.5);
-        addScore(SCORE_VALUES.STOMP_WALKER, en.x, en.y + 0.5, `STOMP! +${SCORE_VALUES.STOMP_WALKER}`, 'emerald');
+        spawnParticles(ex, ey + 0.3, ez, 0x34d399, 14, 5.5);
+        addScore(SCORE_VALUES.STOMP_WALKER, ex, ey + 0.5, `STOMP! +${SCORE_VALUES.STOMP_WALKER}`, 'emerald');
         continue;
       } else {
         if (isStomp && en.type === 'spiky' && player.invulnTimer <= 0) {
           sound.playClang();
-          spawnParticles(en.x, en.y + 0.65, 0.15, 0xc084fc, 10, 4.4);
+          spawnParticles(en.x, en.y + 0.65, ez, 0xc084fc, 10, 4.4);
           hurtPlayer(player.x < en.x ? -1 : 1, { label: 'SPIKY!' });
         } else {
           hurtPlayer(player.x < en.x ? -1 : 1);
@@ -1006,7 +1086,7 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 6. 火の玉ボット（Fireball）追跡 AI 更新（ステージ別上限/階数制限・6層 Z 動的回避）
+ * 6. 火の玉ボット（Fireball）追跡 AI 更新（ステージ別上限/階数制限・周回追跡率・6層 Z 動的回避）
  * ========================================================================== */
 
 /**
@@ -1047,7 +1127,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
       const py = fl ? getFloorY(fl, pos.x) : 0;
       if (Math.hypot(player.x - pos.x, player.y - py) > 3.2) {
         spawnFireballEntity(pos.floorIdx, pos.x, stageDef, diff.fireballSpeedMul);
-        spawnParticles(pos.x, py + 0.4, 0, 0xf97316, 10, 4.2);
+        spawnParticles(pos.x, py + 0.4, Z_LAYERS.FIREBALL, 0xf97316, 10, 4.2);
       }
     }
   }
@@ -1057,6 +1137,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
   const simTimeSec = gameState.simTimeSec;
   const goalFloorIdx = stageDef.heroine ? stageDef.heroine.floorIdx : -1;
   const maxFbFloor = (fbCfg && typeof fbCfg.maxFloorIdx === 'number') ? fbCfg.maxFloorIdx : Infinity;
+  const chaseProb = clamp(safeFinite(diff && diff.fireballChaseProb, 0.50), 0.15, 0.85);
 
   for (let i = entities.fireballs.length - 1; i >= 0; i--) {
     const fb = entities.fireballs[i];
@@ -1129,7 +1210,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
       }
       fb.y = getFloorY(fl, fb.x);
 
-      // ゴールバルコニー最上階およびステージ別 maxFloorIdx 超過階へは登らないようにしつつ、プレイヤー階へ向かうはしごを選択
+      // ゴールバルコニー最上階およびステージ別 maxFloorIdx 超過階へは登らないようにしつつ、周回別追跡率でプレイヤー階へ向かうはしごを選択
       if (fb.ladderCooldown <= 0) {
         const ladders = stageDef.ladders;
         for (let l = 0; l < ladders.length; l++) {
@@ -1143,7 +1224,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
             lad.toFloor <= maxFbFloor &&
             isLadderConnectedToTop(lad, simTimeSec)
           ) {
-            const wantUp = player.y > fb.y + 0.8 ? 0.55 : 0.14;
+            const wantUp = player.y > fb.y + 0.8 ? chaseProb : 0.14;
             if (Math.random() < wantUp) {
               fb.onLadder = lad;
               fb.climbDir = 1;
@@ -1155,7 +1236,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
           }
           // 下へ降りる判定
           else if (lad.toFloor === fb.floorIdx && isLadderConnectedToTop(lad, simTimeSec)) {
-            const wantDown = player.y < fb.y - 0.8 ? 0.50 : 0.12;
+            const wantDown = player.y < fb.y - 0.8 ? chaseProb : 0.12;
             if (Math.random() < wantDown) {
               fb.onLadder = lad;
               fb.climbDir = -1;
@@ -1264,18 +1345,24 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
 
     // 1) パンチ判定（ハイパー電池中のみ粉砕可能、通常パンチは弾かれて警告）
     if (punchBox.active && intersectsPointBox2D(fb.x, fb.y + 0.40, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
+      const fz = safeFinite(fb.z, Z_LAYERS.FIREBALL);
       if (isPower) {
-        awardSpawnedEntityScore(fb, SCORE_VALUES.SMASH_FIREBALL, isPower, fb.x, fb.y + 0.4, 'EXTINGUISH!', 'yellow', true);
+        const fx = fb.x;
+        const fy = fb.y;
+        const awarded = awardSpawnedEntityScore(fb, SCORE_VALUES.SMASH_FIREBALL, isPower, fx, fy + 0.4, 'EXTINGUISH!', 'yellow', true);
+        if (awarded > 0) {
+          registerPunchHit(fx, fy + 0.80);
+        }
         removeEntityMesh(fb.mesh);
         swapRemoveAt(entities.fireballs, i);
         sound.playSmash();
         gameState.hitstopTimer = 0.045;
         gameState.shakeTimer = 0.12;
-        spawnParticles(fb.x, fb.y + 0.4, 0, 0xf97316, 16, 6.2);
+        spawnParticles(fx, fy + 0.4, fz, 0xf97316, 16, 6.2);
         continue;
       } else {
         sound.playClang();
-        spawnParticles(fb.x, fb.y + 0.4, 0.2, 0xf97316, 6, 3.8);
+        spawnParticles(fb.x, fb.y + 0.4, fz, 0xf97316, 6, 3.8);
         enqueueFloatText(fb.x, fb.y + 0.72, 'HOT!', 'rose');
         applySafePunchRecoil(stageDef);
       }
@@ -1293,11 +1380,14 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
     // 3) プレイヤー本体との接触判定
     if (Math.abs(player.x - fb.x) < 0.52 && Math.abs((player.y + 0.42) - (fb.y + 0.38)) < 0.52) {
       if (isPower) {
-        awardSpawnedEntityScore(fb, SCORE_VALUES.SMASH_FIREBALL, isPower, fb.x, fb.y + 0.4, 'POWER!', 'yellow', true);
+        const fx = fb.x;
+        const fy = fb.y;
+        const fz = safeFinite(fb.z, Z_LAYERS.FIREBALL);
+        awardSpawnedEntityScore(fb, SCORE_VALUES.SMASH_FIREBALL, isPower, fx, fy + 0.4, 'POWER!', 'yellow', true);
         removeEntityMesh(fb.mesh);
         swapRemoveAt(entities.fireballs, i);
         sound.playSmash();
-        spawnParticles(fb.x, fb.y + 0.4, 0, 0xfacc15, 16, 6.0);
+        spawnParticles(fx, fy + 0.4, fz, 0xfacc15, 16, 6.0);
         continue;
       } else {
         hurtPlayer(player.x < fb.x ? -1 : 1, { label: 'BURN!' });
@@ -1339,7 +1429,7 @@ function updateRivetsVisual() {
 
     if (elapsed >= waveStart && !r._waveSparked) {
       r._waveSparked = true;
-      spawnParticles(r.x, r.y + 0.24, 0.10, 0x67e8f9, 2, 3.6);
+      spawnParticles(r.x, r.y + 0.24, Z_LAYERS.RIVET, 0x67e8f9, 2, 3.6);
     }
     if (elapsed >= waveStart && elapsed <= waveEnd) {
       const u = clamp((elapsed - waveStart) / RIVET_WAVE_PULSE_DUR_SEC, 0, 1);
@@ -1360,11 +1450,12 @@ function updateRivetsVisual() {
 }
 
 /**
- * 木箱破壊（パンチまたはハイパー電池接触）と電池／コイン回収を更新
+ * 木箱破壊（パンチまたはハイパー電池接触）と電池／コイン回収（ALL COINS +600! ＆ 周回別ハイパー時間）を更新
  * @param {number} dt
  * @param {object} punchBox
+ * @param {object} diff
  */
-function updateCratesAndPickups(dt, punchBox) {
+function updateCratesAndPickups(dt, punchBox, diff) {
   const t = gameState.simTimeSec;
   const isPower = gameState.powerTimer > 0;
 
@@ -1392,6 +1483,7 @@ function updateCratesAndPickups(dt, punchBox) {
     if (hitByPunch || hitByPowerRam) {
       const spawnX = cr.x;
       const spawnY = cr.y;
+      const spawnZ = safeFinite(cr.z, Z_LAYERS.CRATE);
       const kind = cr.hasBattery ? 'battery' : 'coin';
 
       removeEntityMesh(cr.mesh);
@@ -1399,9 +1491,15 @@ function updateCratesAndPickups(dt, punchBox) {
 
       sound.playSmash();
       gameState.hitstopTimer = 0.035;
-      spawnParticles(spawnX, spawnY + 0.4, 0, 0xb45309, 14, 5.5);
+      spawnParticles(spawnX, spawnY + 0.4, spawnZ, 0xb45309, 14, 5.5);
       addScore(SCORE_VALUES.CRATE_BREAK, spawnX, spawnY + 0.35, `BREAK! +${SCORE_VALUES.CRATE_BREAK}`, 'amber');
-      spawnPickupEntity(kind, spawnX, spawnY, false);
+      if (hitByPunch) {
+        registerPunchHit(spawnX, spawnY + 0.75);
+      }
+      const dropped = spawnPickupEntity(kind, spawnX, spawnY, false);
+      if (dropped && kind === 'coin') {
+        dropped.fromCrate = true;
+      }
     }
   }
 
@@ -1445,19 +1543,48 @@ function updateCratesAndPickups(dt, punchBox) {
       const kind = pk.kind;
       const px = pk.x;
       const py = pk.y;
+      const pz = safeFinite(pk.z, Z_LAYERS.PICKUP);
+      const fromCrate = Boolean(pk.fromCrate);
       removeEntityMesh(pk.mesh);
       swapRemoveAt(entities.pickups, i);
 
       if (kind === 'battery') {
-        gameState.powerTimer = POWER_UP_DURATION;
+        gameState.powerTimer = safeFinite(diff && diff.powerDuration, POWER_UP_DURATION);
         gameState.hudDirty = true;
         sound.playPowerUp();
-        spawnParticles(px, py + 0.5, 0, 0xfacc15, 22, 6.5);
+        spawnParticles(px, py + 0.5, pz, 0xfacc15, 22, 6.5);
         addScore(SCORE_VALUES.BATTERY, px, py + 0.55, 'HYPER PUNCH!', 'yellow', false);
       } else {
-        sound.playBonus();
-        spawnParticles(px, py + 0.5, 0, 0xfde047, 10, 4.5);
-        addScore(SCORE_VALUES.COIN, px, py + 0.42, `+${SCORE_VALUES.COIN}`, 'yellow');
+        let triggeredAllCoins = false;
+        if (!fromCrate && stageRuntime.stageCoinsRemaining > 0) {
+          stageRuntime.stageCoinsRemaining = Math.max(0, stageRuntime.stageCoinsRemaining - 1);
+          if (stageRuntime.stageCoinsRemaining === 0) {
+            triggeredAllCoins = true;
+          }
+        }
+
+        if (triggeredAllCoins) {
+          if (typeof sound.playLoopCelebrate === 'function') {
+            sound.playLoopCelebrate();
+          } else {
+            sound.playBonus();
+          }
+          spawnParticles(px, py + 0.5, pz, 0xfde047, 10, 4.5);
+          spawnParticles(px, py + 0.6, pz, 0xfef08a, 10, 5.4);
+          addScore(SCORE_VALUES.COIN, px, py + 0.42, `+${SCORE_VALUES.COIN}`, 'yellow');
+          addScore(
+            SCORE_VALUES.ALL_COINS_BONUS,
+            px,
+            py + 0.84,
+            `ALL COINS +${SCORE_VALUES.ALL_COINS_BONUS}!`,
+            'yellow',
+            false
+          );
+        } else {
+          sound.playBonus();
+          spawnParticles(px, py + 0.5, pz, 0xfde047, 10, 4.5);
+          addScore(SCORE_VALUES.COIN, px, py + 0.42, `+${SCORE_VALUES.COIN}`, 'yellow');
+        }
       }
     }
   }
@@ -1535,7 +1662,7 @@ export function updateAllEntities(dt) {
   if (gameState.phase !== 'playing') return;
 
   updateRivetsVisual();
-  updateCratesAndPickups(safeDt, punchBox);
+  updateCratesAndPickups(safeDt, punchBox, diff);
 }
 
 /* ============================================================================

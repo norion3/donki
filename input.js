@@ -1,9 +1,9 @@
 /**
  * input.js
- * @version v1.3 (Jog Upper Clamping & Window Touch Failsafe Bubbling Fix - Phase 8)
+ * @version v1.4 (Jog Deadzone Tuning & 3-Step Tight Leash Radius Calibration - Phase 6)
  * @changes
- *   - applySyncedJogOrigin() の上端クランプ minLocalY を Math.min(Math.max(JOG_EDGE_MIN_PX, jogRectCache.baseSize * 0.42), jogRectCache.height * 0.5) へ変更し、上入力 Leash 追従時の 1F 鉄骨へのはみ出しを解消
- *   - bindGlobalCancelFailsafes() の window 側 touchend / touchcancel リスナーを capture: false（バブリング段階）へ変更し、マルチタッチ連打時に各操作ボタンの preventDefault() がスキップされる競合を解消
+ *   - JOG_DEADZONE_PX を 4.0 → 3.5 へ微調整し、微操作の初動反応性を向上
+ *   - refreshInputRects() を rawMaxRadius → effectiveRadius → visualMaxRadius = Math.min(rawMaxRadius, effectiveRadius + 4.0) の 3 段階計算へ修正し、ジョグ Leash の空走りを解消
  *
  * Tier 4 入力モジュール：iOS WebKit 最適化マルチタッチ入力・ジェスチャー遮断・安全キャンセル制御
  */
@@ -24,7 +24,7 @@ import {
  * ========================================================================== */
 
 /** 仮想ジョグの円形デッドゾーン（px）・軸別クロストークデッドゾーン・コンパクト有効ストローク */
-const JOG_DEADZONE_PX = 4.0;
+const JOG_DEADZONE_PX = 3.5;
 const JOG_AXIS_DEADZONE = 0.14;
 const JOG_EFFECTIVE_MAX_PX = 26.0;
 const JOG_EFFECTIVE_RATIO = 0.70;
@@ -62,7 +62,7 @@ const jogRectCache = {
   height: 112,
   baseSize: 98,
   knobSize: 42,
-  visualMaxRadius: 39,
+  visualMaxRadius: 30,
   effectiveRadius: 26,
   valid: false
 };
@@ -163,11 +163,12 @@ export function refreshInputRects() {
 
   const baseSize = (baseEl && baseEl.offsetWidth > 0) ? baseEl.offsetWidth : 98;
   const knobSize = (knobEl && knobEl.offsetWidth > 0) ? knobEl.offsetWidth : 42;
-  const visualMaxRadius = Math.max(24, (baseSize - knobSize) * 0.5 + 11);
+  const rawMaxRadius = Math.max(24, (baseSize - knobSize) * 0.5 + 11);
   const effectiveRadius = Math.max(
     JOG_DEADZONE_PX + 8,
-    Math.min(JOG_EFFECTIVE_MAX_PX, visualMaxRadius * JOG_EFFECTIVE_RATIO)
+    Math.min(JOG_EFFECTIVE_MAX_PX, rawMaxRadius * JOG_EFFECTIVE_RATIO)
   );
+  const visualMaxRadius = Math.min(rawMaxRadius, effectiveRadius + 4.0);
 
   jogRectCache.left = safeFinite(rect.left, 0);
   jogRectCache.top = safeFinite(rect.top, 0);
@@ -269,7 +270,7 @@ function updateJogFromClientPoint(clientX, clientY) {
     uiRefs.jogKnob.style.transform = `translate(calc(-50% + ${rdx}px), calc(-50% + ${rdy}px))`;
   }
 
-  // 厳格計算順序：①円形デッドゾーン(4px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算
+  // 厳格計算順序：①円形デッドゾーン(3.5px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算
   if (dist <= JOG_DEADZONE_PX) {
     jogMoveX = 0;
     jogMoveY = 0;

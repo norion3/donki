@@ -1,10 +1,8 @@
 /**
  * presentation.js
- * @version v1.8 (100m 6F Reunion Subtle Loop-Specific Celebration, Chime & Sparkle - Phase 5)
+ * @version v1.9 (Opening Cutscene Quip 1.55s Tone Switch - Phase 7)
  * @changes
- *   - rivetReunionState へ celebrateMsgSent / sparkleDone を追加し、resetTransientStates()・initRivetReunionState()・着地遷移時の全経路で確実に初期化
- *   - updatePlayerRivetCollapseAnim() の 100m 6F 合流着地（2.35s）時に sound.playLoopCelebrate() を再生し、通常祝福台詞（goalpink）の代わりに 2.45s で (midX, hr.y + 0.86) から loopcelebrate（周回数文字列）を発火
- *   - 3.10s に淡金 4 粒＋白 4 粒（計 8 粒）の控えめな祝福スパークルを 1 回放出する演出を追加
+ *   - updateIntroCutscene() の初回オープニング台詞 ROAR!（1.20s）および HELP!（2.20s）のトーンを専用トーン opquiprosel / opquippinkr・opquippinkl（1.55s）へ切替え、プレイ開始後の OP 台詞居残りを 0.00s 化
  *
  * Tier 3A 演出モジュール：ジェスチャー・英語セリフ・オープニング・余韻＆合流アニメーション統合管理（循環参照ゼロ）
  */
@@ -952,7 +950,7 @@ export function updateIntroCutscene(dt) {
       world3D.bossGroup.rotation.set(0, bossCtrl.rotY, 0);
     }
   }
-  // Phase 3 (1.20s〜): 6F 着地重撃（playBossStomp＋ROAR!）→ 2回目威嚇（1.75s）
+  // Phase 3 (1.20s〜): 6F 着地重撃（playBossStomp＋ROAR! 1.55s）→ 2回目威嚇（1.75s）
   else {
     bossCtrl.x = bDef.x;
     bossCtrl.y = bDef.y;
@@ -976,7 +974,7 @@ export function updateIntroCutscene(dt) {
         const punchClip = hasAnimClip(world3D.bossAnim, 'Punch') ? 'Punch' : 'Yes';
         world3D.bossAnim.play(punchClip, { loop: THREE.LoopOnce, timeScale: 1.35, fade: 0.05, force: true });
       }
-      enqueueFloatText(bDef.x + 0.95, bDef.y + 0.92, 'ROAR!', 'quiprosel');
+      enqueueFloatText(bDef.x + 0.95, bDef.y + 0.92, 'ROAR!', 'opquiprosel');
     }
 
     if (!introState.thump2Done && t >= INTRO_THUMP2_SEC) {
@@ -991,13 +989,13 @@ export function updateIntroCutscene(dt) {
     }
   }
 
-  // Phase 4 (2.20s〜): ヒロインが大きく手を振り HELP! 発声（ROAR! と 1.00s の間合い確保）
+  // Phase 4 (2.20s〜): ヒロインが大きく手を振り HELP! 発声（1.55s・プレイ開始直前に完走し居残り 0.00s）
   if (!introState.helpDone && t >= INTRO_HELP_SEC) {
     introState.helpDone = true;
     const placeLeft = hr.x > 1.2;
     const hqX = placeLeft ? hr.x - 0.58 : hr.x + 0.58;
     const hqY = hr.y + 0.08;
-    enqueueFloatText(hqX, hqY, 'HELP!', placeLeft ? 'quippinkr' : 'quippinkl');
+    enqueueFloatText(hqX, hqY, 'HELP!', placeLeft ? 'opquippinkr' : 'opquippinkl');
     spawnParticles(hr.x, hr.y + 0.65, 0.12, 0xf472b6, 10, 4.2);
     if (world3D.friendAnim) {
       const waveClip = hasAnimClip(world3D.friendAnim, 'Wave') ? 'Wave' : 'Idle';

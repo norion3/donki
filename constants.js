@@ -1,8 +1,10 @@
 /**
  * constants.js
- * @version v1.12 (Extended 100m Rivet Collapse Celebration Afterglow - Phase 1)
+ * @version v1.13 (Invulnerability/Hyper Tuning, Loop Scaling Extensions & New Bonus Score Constants - Phase 1)
  * @changes
- *   - 100m 杭8本抜き後のボス大墜落〜6F自動合流〜ループ別お祝い余韻時間 AFTERGLOW_RIVET_COLLAPSE_MS を 4550 → 5050 ms へ微延長（6F 合流お祝い余韻を 2.20s → 2.70s へ確保）
+ *   - 被弾無敵時間 PLAYER_INVULN_DURATION を 1.6 → 1.05 秒、ハイパー電池基準時間 POWER_UP_DURATION を 5.5 → 3.6 秒、切れ際警告閾値 POWER_UP_WARN_SEC を 1.5 → 1.1 秒へ引き締め
+ *   - LOOP_DIFFICULTY（L1〜L5）へ周回別ハイパー時間 powerDuration（3.6 / 3.4 / 3.2 / 3.0 / 2.8）、タルはしご直下落下倍率 barrelLadderDropMul（1.00 / 1.10 / 1.20 / 1.28 / 1.35）、火の玉追跡積極性 fireballChaseProb（0.50 / 0.56 / 0.62 / 0.67 / 0.72）を追加
+ *   - SCORE_VALUES へ FULL_HP_BONUS（500）・ALL_COINS_BONUS（600）・DOUBLE_HIT_BONUS（100）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -125,11 +127,11 @@ export const PLAYER_COYOTE_TIME = 0.12;
 export const PLAYER_JUMP_BUFFER_TIME = 0.13;
 export const PLAYER_PUNCH_DURATION = 0.24;
 export const PLAYER_PUNCH_COOLDOWN = 0.34;
-export const PLAYER_INVULN_DURATION = 1.6;
-export const POWER_UP_DURATION = 5.5;
+export const PLAYER_INVULN_DURATION = 1.05;
+export const POWER_UP_DURATION = 3.6;
 
 /** ハイパー電池の残り時間切れ際予告を開始する閾値（秒） */
-export const POWER_UP_WARN_SEC = 1.5;
+export const POWER_UP_WARN_SEC = 1.1;
 
 /** A案：ハイパー電池中もジャンプ・はしご昇降を許可 */
 export const POWER_UP_ALLOW_JUMP_AND_LADDER = true;
@@ -192,7 +194,10 @@ export const SCORE_VALUES = Object.freeze({
   SMASH_FIREBALL: 400,
 
   // クリア・腕前ボーナス（ハイパー2倍対象外）
+  DOUBLE_HIT_BONUS: 100,
   NO_DAMAGE_BONUS: 500,
+  FULL_HP_BONUS: 500,
+  ALL_COINS_BONUS: 600,
   STAGE_CLEAR_BASE: 1000,
   STAGE_CLEAR_LOOP_STEP: 200,
   LOOP_CLEAR_BONUS: 2000,
@@ -251,12 +256,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     barrelIntervalBase: 2.85,
     barrelIntervalMin: 1.95,
     barrelSpeedMul: 1.00,
+    barrelLadderDropMul: 1.00,
     ironRatio: 0.22,
     fireballMax: 2,
     fireballSpeedMul: 1.00,
+    fireballChaseProb: 0.50,
     conveyorSpeedMul: 1.00,
     jackInterval: 3.10,
     jackSpeedMul: 1.00,
+    powerDuration: 3.6,
     bonusCap: 4000,
     bonusIntervalSec: 1.70,
     bossThrowTempo: 1.00,
@@ -268,12 +276,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     barrelIntervalBase: 2.45,
     barrelIntervalMin: 1.65,
     barrelSpeedMul: 1.12,
+    barrelLadderDropMul: 1.10,
     ironRatio: 0.30,
     fireballMax: 3,
     fireballSpeedMul: 1.12,
+    fireballChaseProb: 0.56,
     conveyorSpeedMul: 1.15,
     jackInterval: 2.70,
     jackSpeedMul: 1.12,
+    powerDuration: 3.4,
     bonusCap: 4500,
     bonusIntervalSec: 1.55,
     bossThrowTempo: 1.08,
@@ -285,12 +296,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     barrelIntervalBase: 2.15,
     barrelIntervalMin: 1.45,
     barrelSpeedMul: 1.24,
+    barrelLadderDropMul: 1.20,
     ironRatio: 0.36,
     fireballMax: 4,
     fireballSpeedMul: 1.24,
+    fireballChaseProb: 0.62,
     conveyorSpeedMul: 1.28,
     jackInterval: 2.35,
     jackSpeedMul: 1.24,
+    powerDuration: 3.2,
     bonusCap: 5000,
     bonusIntervalSec: 1.42,
     bossThrowTempo: 1.16,
@@ -302,12 +316,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     barrelIntervalBase: 1.90,
     barrelIntervalMin: 1.28,
     barrelSpeedMul: 1.35,
+    barrelLadderDropMul: 1.28,
     ironRatio: 0.42,
     fireballMax: 4,
     fireballSpeedMul: 1.34,
+    fireballChaseProb: 0.67,
     conveyorSpeedMul: 1.38,
     jackInterval: 2.05,
     jackSpeedMul: 1.30,
+    powerDuration: 3.0,
     bonusCap: 5000,
     bonusIntervalSec: 1.32,
     bossThrowTempo: 1.24,
@@ -319,12 +336,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     barrelIntervalBase: 1.68,
     barrelIntervalMin: 1.12,
     barrelSpeedMul: 1.46,
+    barrelLadderDropMul: 1.35,
     ironRatio: 0.48,
     fireballMax: 5,
     fireballSpeedMul: 1.45,
+    fireballChaseProb: 0.72,
     conveyorSpeedMul: 1.48,
     jackInterval: 1.80,
     jackSpeedMul: 1.36,
+    powerDuration: 2.8,
     bonusCap: 5000,
     bonusIntervalSec: 1.22,
     bossThrowTempo: 1.32,

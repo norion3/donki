@@ -1,8 +1,9 @@
 /**
  * style.js
- * @version v1.9 (Subtle 2-Line Loop-Specific Celebration Style for 100m Clear - Phase 3)
+ * @version v1.10 (Opening Cutscene Quip 1.55s Timing & Quick-Reset Button CSS Removal - Phase 3)
  * @changes
- *   - 100m クリア専用・控えめ 2 行お祝い表示 .float-celebrate（枠なし・星なし・均一文字・穏やかフェード＆静止ホールド 2.35s）、.celebrate-sub（11px・#fcd34d）、.celebrate-main（21px・SE 19px）、淡色 6 パレット（.is-loop-1 〜 .is-loop-6）、および rtdkLoopCelebrateHold キーフレームを追加
+ *   - 初回オープニング台詞用スタイル .float-text.is-quip.is-op-quip（1.55s・発声ポインター継承）および rtdkOpQuipHold キーフレームを追加（プレイ開始後の OP 台詞居残り 0.00s 化）
+ *   - リスタートボタン撤去に伴い #btn-quick-reset / #btn-quick-reset.is-confirm / .util-btn.is-hidden を削除
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -189,6 +190,10 @@ html, body {
     -1.5px 0 0 rgba(2, 6, 23, 0.92),
     0 3px 9px rgba(0, 0, 0, 0.94);
   animation: rtdkQuipHold 2.80s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.float-text.is-quip.is-op-quip {
+  animation: rtdkOpQuipHold 1.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .float-text.is-abduct-help {
@@ -430,6 +435,14 @@ html, body {
   8%   { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
   13%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
   85%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
+  100% { opacity: 0; transform: translate(var(--tx, -50%), -88%) scale(0.95); }
+}
+
+@keyframes rtdkOpQuipHold {
+  0%   { opacity: 0; transform: translate(var(--tx, -50%), -28%) scale(0.62); }
+  12%  { opacity: 1; transform: translate(var(--tx, -50%), -62%) scale(1.12); }
+  20%  { opacity: 1; transform: translate(var(--tx, -50%), -58%) scale(1.0); }
+  78%  { opacity: 1; transform: translate(var(--tx, -50%), -66%) scale(1.0); }
   100% { opacity: 0; transform: translate(var(--tx, -50%), -88%) scale(0.95); }
 }
 
@@ -891,7 +904,7 @@ html, body {
 }
 
 /* --------------------------------------------------------------------------
- * 7) 下段中央最下端ユーティリティドック（音量＆リスタート・自前SVG・z-index:60）
+ * 7) 下段中央最下端ユーティリティドック（音量・自前SVG・z-index:60）
  * -------------------------------------------------------------------------- */
 #utility-dock {
   position: absolute;
@@ -942,21 +955,6 @@ html, body {
   border-color: rgba(56, 189, 248, 0.65);
   background-color: rgba(12, 34, 58, 0.86);
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.28), 0 3px 10px rgba(0, 0, 0, 0.40);
-}
-
-#btn-quick-reset {
-  color: #cbd5e1;
-}
-
-#btn-quick-reset.is-confirm {
-  color: #fef08a;
-  border-color: rgba(249, 115, 22, 0.88);
-  background-color: rgba(154, 52, 18, 0.90);
-  box-shadow: 0 0 12px rgba(249, 115, 22, 0.48), 0 3px 10px rgba(0, 0, 0, 0.42);
-}
-
-.util-btn.is-hidden {
-  display: none;
 }
 
 .util-btn-svg {

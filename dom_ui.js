@@ -1,9 +1,11 @@
 /**
  * dom_ui.js
- * @version v1.10 (100m Loop-Specific Subtle 2-Line Celebration Float Tone - Phase 4)
+ * @version v1.11 (Loop-Synced Hyper Bar, Clear-Bonus Residual Quip Clear, OP Quip Tones & Quick-Reset Removal - Phase 4)
  * @changes
- *   - 100m クリア専用のループ別 2 行お祝い定義テーブル（Loop 1〜5＋Loop 6 以降動的 LOOP N CLEAR）および安全解決ヘルパー resolveLoopCelebrateContent() を追加
- *   - flushFloatTextQueue() へ loopcelebrate トーン（.float-celebrate is-loop-1〜6・XSS 安全な 2 span 構築・cleanupMs 2420ms・3D 追従・実測幅クランプ・残留 .is-quip 自動クリア）を追加
+ *   - constants.js から getLoopDifficulty をインポートし、updateHUD() のハイパーゲージ分母を周回別時間 safeFinite(diff && diff.powerDuration, POWER_UP_DURATION) へ同期
+ *   - flushFloatTextQueue() にて clearbonus 生成時にも clearResidualAmbientQuips() を実行し、100m クリア時の LOOP CLEAR × 直前 ROAR! 衝突を解消
+ *   - 初回オープニング台詞用トーン opquippinkl / opquippinkr / opquiprosel / opquiproser（is-quip is-op-quip・cleanupMs 1620ms・ボス側 follow:'boss'）を追加
+ *   - リスタートボタン撤去に伴い SVG_RESTART・#btn-quick-reset DOM・uiRefs.btnQuickReset・updateResetButtonVisibility()・setResetConfirmUI()・hudCache 関連項目を完全削除
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -15,6 +17,7 @@ import {
   POWER_UP_WARN_SEC,
   STAGE_META,
   PlatformDetector,
+  getLoopDifficulty,
   escapeHTML,
   formatScore,
   clamp,
@@ -51,13 +54,6 @@ const SVG_SOUND_ON =
     '<path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor" fill-opacity="0.26"/>' +
     '<path d="M15.4 8.6a4.8 4.8 0 0 1 0 6.8"/>' +
     '<path d="M18.6 5.8a8.8 8.8 0 0 1 0 12.4"/>' +
-  '</svg>';
-
-/** リスタート：270°の滑らかな円弧パス ＋ 先端アローヘッド */
-const SVG_RESTART =
-  '<svg class="util-btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.6"/>' +
-    '<polyline points="20 3.8 20 8.6 15.2 8.6"/>' +
   '</svg>';
 
 /** パンチボタン：文字なし・衝撃波付きフィスト（拳）アイコン */
@@ -146,7 +142,6 @@ export const uiRefs = {
   btnJump: null,
   utilityDock: null,
   btnSound: null,
-  btnQuickReset: null,
   overlayModal: null,
   modalCard: null,
   modalBadge: null,
@@ -170,8 +165,6 @@ const hudCache = {
   powerVisible: false,
   powerWarning: false,
   powerPct: -1,
-  showResetBtn: null,
-  resetConfirm: false,
   soundOn: null
 };
 
@@ -376,9 +369,6 @@ export function mountDOM() {
       '<div id="btn-sound" class="util-btn" role="button" tabindex="0" data-audio-toggle="true" aria-label="サウンド切替" aria-pressed="false">' +
         SVG_SOUND_OFF +
       '</div>' +
-      '<div id="btn-quick-reset" class="util-btn is-hidden" role="button" tabindex="0" aria-label="リスタート" aria-pressed="false">' +
-        SVG_RESTART +
-      '</div>' +
     '</div>' +
 
     // シンプル得点リザルト オーバーレイモーダル（初期非表示・backdrop-filter 不使用）
@@ -426,7 +416,6 @@ export function mountDOM() {
   uiRefs.btnJump = appRoot.querySelector('#btn-jump');
   uiRefs.utilityDock = appRoot.querySelector('#utility-dock');
   uiRefs.btnSound = appRoot.querySelector('#btn-sound');
-  uiRefs.btnQuickReset = appRoot.querySelector('#btn-quick-reset');
   uiRefs.overlayModal = appRoot.querySelector('#overlay-modal');
   uiRefs.modalCard = appRoot.querySelector('#modal-card');
   uiRefs.modalBadge = appRoot.querySelector('#modal-badge');
@@ -471,8 +460,6 @@ export function mountDOM() {
   hudCache.powerVisible = false;
   hudCache.powerWarning = false;
   hudCache.powerPct = -1;
-  hudCache.showResetBtn = null;
-  hudCache.resetConfirm = false;
   hudCache.soundOn = null;
 
   isMounted = true;
@@ -635,33 +622,6 @@ export function syncSoundButtonUI(enabled) {
 }
 
 /**
- * 下段中央のリスタートボタン表示／非表示を切替（待機・ロード・初回OP中は非表示）
- * @param {boolean} visible
- */
-export function updateResetButtonVisibility(visible) {
-  const show = Boolean(visible);
-  if (!uiRefs.btnQuickReset || hudCache.showResetBtn === show) return;
-  hudCache.showResetBtn = show;
-  uiRefs.btnQuickReset.classList.toggle('is-hidden', !show);
-  if (!show) {
-    setResetConfirmUI(false);
-  }
-}
-
-/**
- * 下段中央のリスタートボタンの2タップ確認待機表示（.is-confirm）を差分同期
- * @param {boolean} armed
- */
-export function setResetConfirmUI(armed) {
-  const isArmed = Boolean(armed);
-  if (!uiRefs.btnQuickReset || hudCache.resetConfirm === isArmed) return;
-  hudCache.resetConfirm = isArmed;
-  uiRefs.btnQuickReset.classList.toggle('is-confirm', isArmed);
-  uiRefs.btnQuickReset.setAttribute('aria-pressed', isArmed ? 'true' : 'false');
-  uiRefs.btnQuickReset.setAttribute('aria-label', isArmed ? 'もう一度タップでリスタート' : 'リスタート');
-}
-
-/**
  * 仮想ジョグ外周の4方向極小ドット（4px）の傾け方向発光を更新（差分のみ・角度比同期）
  * @param {number} mx -1..+1
  * @param {number} my -1..+1
@@ -775,11 +735,13 @@ export function updateHUD(force = false) {
     if (uiRefs.hudBonus) uiRefs.hudBonus.classList.toggle('is-low', bonusLow);
   }
 
-  // 5) ハイパー電池 3px ゲージ ＆ 画面枠発光（残り POWER_UP_WARN_SEC 以下で警告点滅同期）
+  // 5) ハイパー電池 3px ゲージ ＆ 画面枠発光（周回別持続時間・残り POWER_UP_WARN_SEC 以下で警告点滅同期）
+  const diff = getLoopDifficulty(safeLoop);
+  const powerMaxSec = Math.max(0.5, safeFinite(diff && diff.powerDuration, POWER_UP_DURATION));
   const powerVisible = gameState.powerTimer > 0 && gameState.phase === 'playing';
   const powerWarning = powerVisible && gameState.powerTimer <= POWER_UP_WARN_SEC;
   const powerPct = powerVisible
-    ? Math.round(clamp((gameState.powerTimer / POWER_UP_DURATION) * 100, 0, 100))
+    ? Math.round(clamp((gameState.powerTimer / powerMaxSec) * 100, 0, 100))
     : 0;
 
   if (force || hudCache.powerVisible !== powerVisible) {
@@ -795,14 +757,6 @@ export function updateHUD(force = false) {
     hudCache.powerPct = powerPct;
     if (uiRefs.powerBar) uiRefs.powerBar.style.width = `${powerPct}%`;
   }
-
-  // 6) リスタートボタン表示制御（ロード中・待機中・初回OP中は非表示、プレイ以降は表示）
-  const showReset =
-    !gameState.isWaitingStart &&
-    gameState.phase !== 'loading' &&
-    gameState.phase !== 'title' &&
-    gameState.phase !== 'intro';
-  updateResetButtonVisibility(showReset);
 }
 
 /* ============================================================================
@@ -1303,8 +1257,8 @@ export function flushFloatTextQueue() {
     const isLoopCelebrate = rawTone === 'loopcelebrate';
     if (!item.text && !isHeartKind && !isLoopCelebrate) continue;
 
-    // ゴール到達時のハート・100m お祝い生成タイミングで残留中のプレイ中台詞（.is-quip）を自動クリア
-    if (rawTone === 'clearheart' || rawTone === 'clearhearthold' || isLoopCelebrate) {
+    // ゴール到達時のハート・クリアボーナス・100m お祝い生成タイミングで残留中のプレイ中台詞（.is-quip）を自動クリア
+    if (rawTone === 'clearheart' || rawTone === 'clearhearthold' || rawTone === 'clearbonus' || isLoopCelebrate) {
       clearResidualAmbientQuips();
     }
 
@@ -1351,11 +1305,24 @@ export function flushFloatTextQueue() {
       populateDecoratedQuipChars(el, item.text, 'help');
       cleanupMs = 2860;
       shouldTrack = true;
+    } else if (rawTone === 'opquippinkl' || rawTone === 'opquippinkr') {
+      align = rawTone === 'opquippinkl' ? 'left' : 'right';
+      el.className = `float-text tone-pink is-quip is-op-quip quip-help align-${align}`;
+      populateDecoratedQuipChars(el, item.text, 'help');
+      cleanupMs = 1620;
+      shouldTrack = true;
     } else if (rawTone === 'quiprose' || rawTone === 'quiprosel' || rawTone === 'quiproser') {
       align = rawTone === 'quiprosel' ? 'left' : (rawTone === 'quiproser' ? 'right' : 'center');
       el.className = `float-text tone-rose is-quip quip-boss${align !== 'center' ? ` align-${align}` : ''}`;
       populateDecoratedQuipChars(el, item.text, 'boss');
       cleanupMs = 2860;
+      shouldTrack = true;
+      follow = 'boss';
+    } else if (rawTone === 'opquiprosel' || rawTone === 'opquiproser') {
+      align = rawTone === 'opquiprosel' ? 'left' : 'right';
+      el.className = `float-text tone-rose is-quip is-op-quip quip-boss align-${align}`;
+      populateDecoratedQuipChars(el, item.text, 'boss');
+      cleanupMs = 1620;
       shouldTrack = true;
       follow = 'boss';
     } else if (rawTone === 'abducthelp') {

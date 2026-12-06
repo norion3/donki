@@ -1,10 +1,8 @@
 /**
  * main.js
- * @version v1.6 (First-Launch Opening Cutscene Integration, Safe Tap-Skip & Zero BGM Leak - Phase 10)
+ * @version v1.7 (Quick-Reset Button Logic & Binding Removal - Phase 5)
  * @changes
- *   - presentation.js から initIntroCutscene / updateIntroCutscene / finishIntroCutscene / getIntroElapsedSec をインポートし、初回起動 ST 1-1 限定のオープニング演出（gameState.phase = 'intro'）を統合
- *   - startNewGame(startPlaying, playIntro) にて buildActiveStageScene() 実行前に gameState.phase = 'intro' を設定することで、OP 開始時の BGM 瞬間漏れとリスタートボタン瞬きをゼロ化
- *   - OP 中（0.45 秒以降）の画面タップによるスキップ（音量ボタン・ユーティリティ・デバッグ UI は除外・#app-root キャプチャで子要素誤爆遮断）および WebGL コンテキスト復帰時の安全な playing 移行（finishIntroCutscene / clearFloatTexts / resetInputState / syncCurrentBgm）を追加
+ *   - リスタートボタン撤去に伴い setResetConfirmUI インポート・2 タップ確認ステート（isResetConfirmArmed / resetConfirmTimerId / RESET_CONFIRM_TIMEOUT_MS）・clearResetConfirm()・handleQuickResetTap()・bindSafeTap(uiRefs.btnQuickReset, ...) および各所の clearResetConfirm() 呼び出しを完全削除
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -84,7 +82,6 @@ import {
   mountDOM,
   bindSafeTap,
   syncSoundButtonUI,
-  setResetConfirmUI,
   updateHUD,
   showGameOverModal,
   hideModal,
@@ -123,11 +120,6 @@ const INTRO_SKIP_MIN_SEC = 0.45;
 /** 120Hz ProMotion 端末向け 60fps 上限描画アキュムレータ（60Hz ジッタ誤スキップ回避の 12.0ms 閾値） */
 const RENDER_MIN_INTERVAL_MS = 12.0;
 let renderAccumMs = RENDER_MIN_INTERVAL_MS;
-
-/** リスタート 2タップ確認ステート（2.5秒未入力で自動解除） */
-let isResetConfirmArmed = false;
-let resetConfirmTimerId = null;
-const RESET_CONFIRM_TIMEOUT_MS = 2500;
 
 /** デバッグパネル選択中ステート（ENABLE_DEBUG_TOOLS=true 時のみ使用） */
 let debugSelectedStage = 0;
@@ -268,42 +260,6 @@ function dismissLoaderSplash() {
  * ========================================================================== */
 
 /**
- * リスタート 2タップ確認状態を即時解除
- */
-function clearResetConfirm() {
-  if (resetConfirmTimerId !== null) {
-    window.clearTimeout(resetConfirmTimerId);
-    resetConfirmTimerId = null;
-  }
-  if (isResetConfirmArmed) {
-    isResetConfirmArmed = false;
-    setResetConfirmUI(false);
-  }
-}
-
-/**
- * 下段中央リスタートボタンの 2タップ確認ハンドラ（1回目で点灯待機、2.5秒以内の2回目で実行）
- */
-function handleQuickResetTap() {
-  if (!isResetConfirmArmed) {
-    isResetConfirmArmed = true;
-    setResetConfirmUI(true);
-    if (resetConfirmTimerId !== null) {
-      window.clearTimeout(resetConfirmTimerId);
-    }
-    resetConfirmTimerId = window.setTimeout(() => {
-      resetConfirmTimerId = null;
-      isResetConfirmArmed = false;
-      setResetConfirmUI(false);
-    }, RESET_CONFIRM_TIMEOUT_MS);
-    return;
-  }
-
-  clearResetConfirm();
-  startNewGame(true, false);
-}
-
-/**
  * 状態初期化済みの現在ステージに対して 3D 地形・エンティティ・キャラ・カメラを一括構築
  */
 function buildActiveStageScene() {
@@ -338,14 +294,13 @@ function buildActiveStageScene() {
  * @param {boolean} [playIntro=false] true かつ初回のみオープニング演出を再生
  */
 function startNewGame(startPlaying = true, playIntro = false) {
-  clearResetConfirm();
   if (ENABLE_DEBUG_TOOLS && isDebugPanelOpen()) {
     closeDebugPanel();
   }
   isGameOverModalShown = false;
   initNewRunState(startPlaying);
 
-  // buildActiveStageScene() 前に intro へ設定し、BGM 瞬間漏れ・リスタートボタン瞬きをゼロ化
+  // buildActiveStageScene() 前に intro へ設定し、BGM 瞬間漏れをゼロ化
   if (startPlaying && playIntro && !hasPlayedOpeningIntro) {
     hasPlayedOpeningIntro = true;
     gameState.phase = 'intro';
@@ -373,7 +328,6 @@ function startNewGame(startPlaying = true, playIntro = false) {
  * @param {number} nextLoop 1..N
  */
 function advanceToStage(nextStageIndex, nextLoop) {
-  clearResetConfirm();
   isGameOverModalShown = false;
   hideModal(true);
   prepareStageState(nextStageIndex, nextLoop, 'playing');
@@ -434,7 +388,6 @@ function jumpToDebugStage(stageIndex, loopNum) {
     finishIntroCutscene(true);
   }
 
-  clearResetConfirm();
   closeDebugPanel();
   isGameOverModalShown = false;
   hideModal(true);
@@ -470,7 +423,6 @@ function toggleDebugPanel() {
     return;
   }
 
-  clearResetConfirm();
   resetInputState();
   resetPhysicsAccumulator();
   if (typeof sound.pauseBgm === 'function') {
@@ -842,7 +794,7 @@ function bootApplication() {
     onForceReleaseInput: resetInputState
   });
 
-  // 6) UI ボタンへ 8イベント安全タップ規格を接続（音量・リスタートのデバウンス 350ms 統一）
+  // 6) UI ボタンへ 8イベント安全タップ規格を接続（音量のデバウンス 350ms）
   bindSafeTap(
     uiRefs.btnSound,
     () => {
@@ -850,12 +802,6 @@ function bootApplication() {
       syncSoundButtonUI(nextOn);
       syncCurrentBgm();
     },
-    { debounceMs: 350 }
-  );
-
-  bindSafeTap(
-    uiRefs.btnQuickReset,
-    handleQuickResetTap,
     { debounceMs: 350 }
   );
 
