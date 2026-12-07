@@ -1,10 +1,8 @@
 /**
  * constants.js
- * @version v1.15 (Stomp Reward Buff, High-Volt Can Scoring/Ratio & 75m Double-Jack Parameters - Phase 1)
+ * @version v1.16 (Production Release Debug Tools Masking & Official Score Reporting Activation - Phase 1)
  * @changes
- *   - SCORE_VALUES の STOMP_WALKER を 200 → 300（階層3）へ引き上げ、50m 高圧ブルー缶用 JUMP_HIGH_VOLT_CAN（100）・SMASH_HIGH_VOLT_CAN（400）を追加
- *   - LOOP_DIFFICULTY（L1〜L5）へ高圧ブルー缶出現率 highVoltCanRatio（0.18 / 0.24 / 0.29 / 0.34 / 0.38）を追加
- *   - LOOP_DIFFICULTY（L1〜L5）の 75m ジャッキ基準間隔 jackInterval を 2.75 / 2.45 / 2.20 / 1.98 / 1.80 へ調整し、2 個連続パターン用 doubleJackChance（0.30 / 0.38 / 0.45 / 0.52 / 0.58）・doubleJackDelay（0.68 / 0.65 / 0.62 / 0.59 / 0.56）を追加
+ *   - ENABLE_DEBUG_TOOLS を true → false へ変更し、デバッグ UI・イベント・関数の 3 層完全マスクおよび GRAVITY 公式スコア送信を有効化
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -23,7 +21,7 @@ export const ASSET_BASE_URL = 'https://norion3.github.io/donki/';
 export const ROBOT_GLTF_URL = `${ASSET_BASE_URL}robo_model.glb?v=${MODULE_VERSION}`;
 
 /** デバッグ機能の3層遮断フラグ（本番リリース時は必ず false） */
-export const ENABLE_DEBUG_TOOLS = true;
+export const ENABLE_DEBUG_TOOLS = false;
 
 /* ============================================================================
  * 2. タワー寸法・カメラ・描画設定（iPhone縦画面 黄金比最適化）

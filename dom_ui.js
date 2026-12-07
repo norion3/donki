@@ -1,9 +1,9 @@
 /**
  * dom_ui.js
- * @version v1.13 (Clear Zoom Vertical Separation & Dynamic-Width 4-Tier Score Stacking - Phase 5)
+ * @version v1.14 (Clear Zoom Spacing +3px & 850ms Score Stacking Window - Phase 2)
  * @changes
- *   - クリア演出系の滞在型ノードへ clearTier（0: clearheart/clearhearthold / 1: goalpink / 2: clearbonus / 3: nodmgbonus）を付与し、enforceClearFloatSeparation() によりズーム途中も含め毎フレーム最小縦間隔（対ハート 30px・テキスト間 25px・上端 minY 保護時 23px 展開）を保証
- *   - 非追従スコアの自動スタッキングを SCORE_STACK_MAX_LEVEL = 4・SCORE_STACK_DY_PX / STEP_PX = 24 へ拡張し、計測済み実測幅 w を履歴保持して横衝突判定を Math.max(SCORE_STACK_DX_PX, (safeW + r.w) * 0.48) へ動的化（追加同期リフロー 0 回）
+ *   - CLEAR_TEXT_MIN_GAP_PX を 25 → 28、CLEAR_COMPACT_GAP_PX を 23 → 26 へ調整し、クリアズーム開始直後の文字接触を完全解消
+ *   - SCORE_STACK_WINDOW_MS を 650 → 850、SCORE_STACK_DY_PX および SCORE_STACK_STEP_PX を 24 → 26 へ調整し、時間差スコアの交差を解消
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -223,12 +223,12 @@ const MAX_ACTIVE_FLOAT_NODES = 20;
 const FLOAT_SCREEN_PAD_X = 10;
 const FLOAT_MAX_SCALE_GUARD = 1.16;
 const CLEAR_HEART_MIN_GAP_PX = 30;
-const CLEAR_TEXT_MIN_GAP_PX = 25;
-const CLEAR_COMPACT_GAP_PX = 23;
-const SCORE_STACK_WINDOW_MS = 650;
+const CLEAR_TEXT_MIN_GAP_PX = 28;
+const CLEAR_COMPACT_GAP_PX = 26;
+const SCORE_STACK_WINDOW_MS = 850;
 const SCORE_STACK_DX_PX = 52;
-const SCORE_STACK_DY_PX = 24;
-const SCORE_STACK_STEP_PX = 24;
+const SCORE_STACK_DY_PX = 26;
+const SCORE_STACK_STEP_PX = 26;
 const SCORE_STACK_MAX_LEVEL = 4;
 
 /** 100m クリア専用・控えめ 2 行ループ別お祝い定義テーブル（Loop 1〜5・Loop 6 以降は動的生成） */
@@ -1180,7 +1180,7 @@ function applyClampedFloatPosition(target, rawX, rawY, visible) {
 
 /**
  * クリア演出系の滞在型ノード（clearTier 0: heart / 1: goalpink / 2: clearbonus / 3: nodmgbonus）に対し、
- * カメラズーム途中でも毎フレーム最小縦間隔（対ハート 30px・テキスト間 25px・上端 minY 保護時 23px 展開）を保証する
+ * カメラズーム途中でも毎フレーム最小縦間隔（対ハート 30px・テキスト間 28px・上端 minY 保護時 26px 展開）を保証する
  * ※最大 4 スロットのみの O(1) 走査・ゼロアロケーション
  */
 function enforceClearFloatSeparation() {
@@ -1209,7 +1209,7 @@ function enforceClearFloatSeparation() {
     return;
   }
 
-  // 1) 下から上へ最小縦間隔を保証（対ハート 30px / テキスト間 25px）
+  // 1) 下から上へ最小縦間隔を保証（対ハート 30px / テキスト間 28px）
   let anchorY = NaN;
   let anchorIsHeart = false;
   for (let t = 0; t <= 3; t++) {
@@ -1227,7 +1227,7 @@ function enforceClearFloatSeparation() {
     anchorIsHeart = (t === 0);
   }
 
-  // 2) 上端 HUD 保護（minY 未満へ押し上げられたテキストがある場合のみ minY から下へ 23px 刻みで展開）
+  // 2) 上端 HUD 保護（minY 未満へ押し上げられたテキストがある場合のみ minY から下へ 26px 刻みで展開）
   const topOcc = safeFinite(viewportState.topOccPx, 82);
   const minY = Math.max(40, topOcc + 18);
   let overflowTop = false;
@@ -1324,7 +1324,7 @@ function clearResidualAmbientQuips() {
 }
 
 /**
- * 非追従スコア表示の近接 Y 自動スタッキング座標（実測幅考慮・最大 4 段 -24px）を算出
+ * 非追従スコア表示の近接 Y 自動スタッキング座標（実測幅考慮・最大 4 段 -26px）を算出
  * @param {number} rawX
  * @param {number} rawY
  * @param {number} measuredW

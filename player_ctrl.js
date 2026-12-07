@@ -1,8 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.19 (Immediate Open of Pending Rivet Plugs on 100m Collapse - Phase 3)
+ * @version v1.20 (Final Rivet Score Vertical Separation from LOOP CLEAR - Phase 3)
  * @changes
- *   - triggerRivetCollapseClear() にて triggerCenterFloorCollapseVisual() の直前に遅延崩落中の杭プラグ（r.pulled && r.holeOpen === false）を即時開放（r.holeOpen = true / r.holeDelay = 0 / openRivetHoleVisual(r)）し、100m 崩落中の点滅残存を根絶
+ *   - checkPlayerRivetPull() にて、最終 8 本目杭（isFinalRivet）のスコア表示高さのみ r.y + 0.35 → r.y - 0.50 へ調整し、100m 崩落時の LOOP CLEAR 表示との重なりを全機種で完全分離（1〜7 本目は従来の r.y + 0.35 を維持）
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -766,7 +766,7 @@ function checkPlayerRivetPull(punchBox) {
     addScore(
       SCORE_VALUES.RIVET_PULL,
       r.x,
-      r.y + 0.35,
+      isFinalRivet ? (r.y - 0.50) : (r.y + 0.35),
       `${stageRuntime.pulledRivetCount}/${totalRivets} +${SCORE_VALUES.RIVET_PULL}`,
       'yellow'
     );
