@@ -1,9 +1,8 @@
 /**
  * world.js
- * @version v1.8 (6-Layer Z-Lane Unification Across Spawners, Characters & Floating Battery Guide-Ring Persistence - Phase 5)
+ * @version v1.9 (Heroine Transform Preservation During Clear/Collapse WebGL Context Restore - Phase 6)
  * @changes
- *   - constants.js から Z_LAYERS をインポートし、オイル炉（Z_LAYERS.FURNACE）・全エンティティスポナー（タル／缶／ジャッキ／敵／火の玉／杭／木箱／ピックアップ）・syncInitialCharacterTransforms()・rebuildStageAfterContextRestore() の Z 座標を 6 層 Z レーンへ統一
- *   - spawnPickupEntity(kind, x, y, isFloating) および populateStageEntities() にて空中ハイパー電池（stageDef.batteries）へ isFloating = true を付与・保持し、床面ガイドリング生成および WebGL コンテキスト復帰時の完全復元に対応
+ *   - rebuildStageAfterContextRestore() にて gameState.phase が 'stage_clear' または 'rivet_collapse' 中はヒロインの初期位置リセットをスキップし、拉致中・合流演出中の位置跳ねを防止
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -1577,7 +1576,7 @@ export function rebuildStageAfterContextRestore() {
     }
   }
 
-  // 7) プレイヤー・ボス・ヒロインの現在位置を同期
+  // 7) プレイヤー・ボス・ヒロインの現在位置を同期（クリア拉致・崩落合流中のヒロイン位置跳ねを防止）
   if (world3D.playerGroup) {
     world3D.playerGroup.position.set(player.x, player.y, safeFinite(player.z, Z_LAYERS.PLAYER));
   }
@@ -1585,7 +1584,12 @@ export function rebuildStageAfterContextRestore() {
     world3D.bossGroup.position.set(bossCtrl.x, bossCtrl.y, safeFinite(bossCtrl.z, Z_LAYERS.BOSS));
     world3D.bossGroup.rotation.y = safeFinite(bossCtrl.rotY, 0);
   }
-  if (world3D.friendGroup && stageDef.heroine) {
+  if (
+    world3D.friendGroup &&
+    stageDef.heroine &&
+    gameState.phase !== 'stage_clear' &&
+    gameState.phase !== 'rivet_collapse'
+  ) {
     world3D.friendGroup.position.set(stageDef.heroine.x, stageDef.heroine.y, Z_LAYERS.HEROINE);
   }
   updateShadowCameraFollow();

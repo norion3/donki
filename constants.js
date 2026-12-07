@@ -1,10 +1,11 @@
 /**
  * constants.js
- * @version v1.13 (Invulnerability/Hyper Tuning, Loop Scaling Extensions & New Bonus Score Constants - Phase 1)
+ * @version v1.14 (Punch Cadence Tuning, L2 Jack Trajectory Fix & Late-Loop Power/Barrel Calibration - Phase 1)
  * @changes
- *   - 被弾無敵時間 PLAYER_INVULN_DURATION を 1.6 → 1.05 秒、ハイパー電池基準時間 POWER_UP_DURATION を 5.5 → 3.6 秒、切れ際警告閾値 POWER_UP_WARN_SEC を 1.5 → 1.1 秒へ引き締め
- *   - LOOP_DIFFICULTY（L1〜L5）へ周回別ハイパー時間 powerDuration（3.6 / 3.4 / 3.2 / 3.0 / 2.8）、タルはしご直下落下倍率 barrelLadderDropMul（1.00 / 1.10 / 1.20 / 1.28 / 1.35）、火の玉追跡積極性 fireballChaseProb（0.50 / 0.56 / 0.62 / 0.67 / 0.72）を追加
- *   - SCORE_VALUES へ FULL_HP_BONUS（500）・ALL_COINS_BONUS（600）・DOUBLE_HIT_BONUS（100）を追加
+ *   - パンチ持続時間 PLAYER_PUNCH_DURATION を 0.24 → 0.20 秒、クールダウン PLAYER_PUNCH_COOLDOWN を 0.34 → 0.32 秒へ調整（連打の引っかかり解消と判定空白 0.12 秒維持の両立）
+ *   - LOOP_DIFFICULTY の L2 jackSpeedMul を 1.12 → 1.18 へ調整（75m L2 の右島登り口はしご直撃を解消）
+ *   - LOOP_DIFFICULTY（L1〜L5）の powerDuration を 3.6 / 3.5 / 3.4 / 3.3 / 3.2 秒へ調整
+ *   - LOOP_DIFFICULTY の L4〜L5 における 25m タル難易度を緩和（L4: barrelSpeedMul 1.32 / barrelLadderDropMul 1.22 / ironRatio 0.40、L5: barrelSpeedMul 1.40 / barrelLadderDropMul 1.25 / ironRatio 0.44）
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -125,8 +126,8 @@ export const ABYSS_Y = -1.0;
 /** コヨーテタイム・先行ジャンプ・パンチ・無敵・パワー時間（秒） */
 export const PLAYER_COYOTE_TIME = 0.12;
 export const PLAYER_JUMP_BUFFER_TIME = 0.13;
-export const PLAYER_PUNCH_DURATION = 0.24;
-export const PLAYER_PUNCH_COOLDOWN = 0.34;
+export const PLAYER_PUNCH_DURATION = 0.20;
+export const PLAYER_PUNCH_COOLDOWN = 0.32;
 export const PLAYER_INVULN_DURATION = 1.05;
 export const POWER_UP_DURATION = 3.6;
 
@@ -283,8 +284,8 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballChaseProb: 0.56,
     conveyorSpeedMul: 1.15,
     jackInterval: 2.70,
-    jackSpeedMul: 1.12,
-    powerDuration: 3.4,
+    jackSpeedMul: 1.18,
+    powerDuration: 3.5,
     bonusCap: 4500,
     bonusIntervalSec: 1.55,
     bossThrowTempo: 1.08,
@@ -304,7 +305,7 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.28,
     jackInterval: 2.35,
     jackSpeedMul: 1.24,
-    powerDuration: 3.2,
+    powerDuration: 3.4,
     bonusCap: 5000,
     bonusIntervalSec: 1.42,
     bossThrowTempo: 1.16,
@@ -315,16 +316,16 @@ export const LOOP_DIFFICULTY = Object.freeze([
     loop: 4,
     barrelIntervalBase: 1.90,
     barrelIntervalMin: 1.28,
-    barrelSpeedMul: 1.35,
-    barrelLadderDropMul: 1.28,
-    ironRatio: 0.42,
+    barrelSpeedMul: 1.32,
+    barrelLadderDropMul: 1.22,
+    ironRatio: 0.40,
     fireballMax: 4,
     fireballSpeedMul: 1.34,
     fireballChaseProb: 0.67,
     conveyorSpeedMul: 1.38,
     jackInterval: 2.05,
     jackSpeedMul: 1.30,
-    powerDuration: 3.0,
+    powerDuration: 3.3,
     bonusCap: 5000,
     bonusIntervalSec: 1.32,
     bossThrowTempo: 1.24,
@@ -335,16 +336,16 @@ export const LOOP_DIFFICULTY = Object.freeze([
     loop: 5,
     barrelIntervalBase: 1.68,
     barrelIntervalMin: 1.12,
-    barrelSpeedMul: 1.46,
-    barrelLadderDropMul: 1.35,
-    ironRatio: 0.48,
+    barrelSpeedMul: 1.40,
+    barrelLadderDropMul: 1.25,
+    ironRatio: 0.44,
     fireballMax: 5,
     fireballSpeedMul: 1.45,
     fireballChaseProb: 0.72,
     conveyorSpeedMul: 1.48,
     jackInterval: 1.80,
     jackSpeedMul: 1.36,
-    powerDuration: 2.8,
+    powerDuration: 3.2,
     bonusCap: 5000,
     bonusIntervalSec: 1.22,
     bossThrowTempo: 1.32,

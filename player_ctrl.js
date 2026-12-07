@@ -1,13 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.15 (Punch Reach/Multi-Hit, Hyper Fall-Damage, Ladder Jump Facing, Conveyor Climb Relax, 100m PERFECT Bonus & Particle Z Sync - Phase 8)
+ * @version v1.16 (Punch Responsiveness/Air Recovery, Knockback Chain-Damage Prevention & Audio Delay Separation - Phase 7)
  * @changes
- *   - getPunchHitbox() のパンチ判定リーチを適正化（中心 +0.58・通常 rx = 0.82 / ハイパー rx = 1.12 / ry = 0.70）し、パンチ発火時に stageRuntime.punchHitCount = 0 へリセット（100m 杭抜きパンチヒット時も !isFinalRivet 条件で加算し 2 体目以降 DOUBLE HIT! / MULTI HIT! +100 固定加点）
- *   - ハイパー電池中の高所落下・奈落ダメージを有効化（hurtPlayer() および updatePlayer() 内着地判定 2 箇所の計 3 箇所を統一修正）
- *   - はしごジャンプ脱出時に横入力があれば player.facing を即時更新し、脱出直後の誤方向パンチを解消
- *   - 50m コンベア向き・速度（currentConveyorDir / currentConveyorVx）を先行取得し、外側＋内側ゲート整合のもとコンベア逆らい登り＆中心付近（|x - lad.x| < 0.44・非ロック時）のみ角度比ゲートを 0.54 へ緩和
- *   - triggerRivetCollapseClear() にて healPlayerOnLoopClear() 前に全快判定を行い、HP 満タン無傷時は 2 段目を 1 行統合の PERFECT +1000!、被弾あり全快時は FULL HP +500! へ昇格
- *   - 安全復帰・被弾・100m 杭パーティクルの Z 座標を現在 Z（player.z / Z_LAYERS.PLAYER / Z_LAYERS.RIVET）へ同期
+ *   - パンチ先行入力バッファ PLAYER_PUNCH_BUFFER_TIME を 0.10 → 0.14 秒へ拡張し、発火直前の即時 facing 同期・はしご中の先行入力許可（登り切り／降り切り／横離脱／吸着時のみ破棄しジャンプ脱出時は全押し順維持）・空中ブースト抑制（地上 +1.8 / 空中 +0.6）・Punch timeScale 1.95 化・空中パンチ終了後の Idle 滑らか復帰（fade: 0.14）を実装
+ *   - 接触ノックバック中フラグ isKnockbackFalling を導入し、通常接触ノックバック時に player.coyoteTimer = 0 と併せて設定（全 9 経路で確実解除・75m ノックバック奈落時は追加ダメージ無しで安全復帰＋最低 0.65 秒無敵保証）することで 1 被弾→連続 2 ダメージを根絶
+ *   - finalizeGameOver() の sound.playGameOver(0.24) および triggerRivetCollapseClear() の sound.playClear(true, 0.16) へ遅延再生を適用し 0ms 音被りを解消
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -117,8 +114,8 @@ let airVisualOffsetY = 0;
 const STEP_SOUND_INTERVAL_SEC = 0.18;
 let stepSoundTimer = 0;
 
-/** パンチ先行入力バッファ（0.10 秒）・はしご吸着半径／ジェスチャー抑止半径・再吸着保護 */
-const PLAYER_PUNCH_BUFFER_TIME = 0.10;
+/** パンチ先行入力バッファ（0.14 秒）・はしご吸着半径／ジェスチャー抑止半径・再吸着保護 */
+const PLAYER_PUNCH_BUFFER_TIME = 0.14;
 const LADDER_GRAB_RADIUS_X = 0.54;
 const LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64;
 const LADDER_REGRAB_COOLDOWN_SEC = 0.22;
@@ -128,6 +125,9 @@ let ladderRegrabCooldown = 0;
 
 /** 登り切り・降り切り・横離脱後の上下押しっぱなし連続昇降ロック（0:解除 / +1:上ロック / -1:下ロック） */
 let ladderContinueLockDir = 0;
+
+/** 通常接触ノックバックによる落下中フラグ（1被弾→連続2ダメージ防止用） */
+let isKnockbackFalling = false;
 
 /** ステージ開始・即リトライ・デバッグワープ検知用ガード（gameState.sessionId 一本化） */
 let lastPlayerSessionId = -1;
@@ -343,6 +343,7 @@ function warpPlayerToSafeRecovery() {
   clearDownGesture();
   player.wasFalling = false;
   player.fallStartY = safe.y;
+  isKnockbackFalling = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
   stepSoundTimer = 0;
@@ -388,6 +389,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
+  isKnockbackFalling = false;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -408,7 +410,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   }
 
   releaseAllInputsSafe();
-  sound.playGameOver();
+  sound.playGameOver(0.24);
 
   if (world3D.playerAnim) {
     world3D.playerAnim.play('Jump', { loop: THREE.LoopOnce, timeScale: 1.1, fade: 0.05, force: true });
@@ -481,8 +483,10 @@ export function hurtPlayer(knockDir = 0, options = {}) {
     player.vy = isAbyssStage ? 4.2 : 5.4;
     player.vx = (knockDir || -player.facing) * (isAbyssStage ? 1.8 : 3.4);
     player.grounded = false;
+    player.coyoteTimer = 0;
     player.wasFalling = false;
     player.fallStartY = player.y;
+    isKnockbackFalling = true;
     ladderCeilingBlockFloorIdx = -1;
   }
 }
@@ -557,6 +561,7 @@ export function triggerStageClear() {
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
+  isKnockbackFalling = false;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -627,7 +632,7 @@ export function triggerRivetCollapseClear() {
   }
   healPlayerOnLoopClear();
 
-  sound.playClear(true);
+  sound.playClear(true, 0.16);
   triggerCenterFloorCollapseVisual();
 
   // ボスを中央崩落落下フェーズへ切り替え
@@ -650,6 +655,7 @@ export function triggerRivetCollapseClear() {
   lastExitedLadder = null;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
+  isKnockbackFalling = false;
   workBuffers.punchBox.active = false;
   ladderCeilingBlockFloorIdx = -1;
   airVisualOffsetY = 0;
@@ -806,6 +812,7 @@ export function updatePlayer(dt) {
     lastExitedLadder = null;
     ladderRegrabCooldown = 0;
     ladderContinueLockDir = 0;
+    isKnockbackFalling = false;
     ladderCeilingBlockFloorIdx = -1;
     airVisualOffsetY = 0;
     stepSoundTimer = 0;
@@ -844,17 +851,18 @@ export function updatePlayer(dt) {
     }
   }
 
-  // パンチ先行入力バッファ取り込み（0.10 秒・はしご中は予約しない）
+  // パンチ先行入力バッファ取り込み（0.14 秒・はしご中のジャンプ脱出全押し順にも対応）
   if (inputState.punchPressed) {
     inputState.punchPressed = false;
-    if (!player.onLadder) {
-      punchBufferTimer = PLAYER_PUNCH_BUFFER_TIME;
-    }
+    punchBufferTimer = PLAYER_PUNCH_BUFFER_TIME;
   }
 
-  // パンチ発火（ジェスチャー中なら即キャンセル＆進行方向へ即向きスナップ＆同時撃破カウンタ初期化）
+  // パンチ発火（振り向き即時 facing 同期・ジェスチャー即キャンセル・同時撃破カウンタ初期化・空中ブースト抑制）
   if (punchBufferTimer > 0 && player.punchCooldown <= 0 && !player.onLadder) {
     punchBufferTimer = 0;
+    if (absMx > 0.10) {
+      player.facing = mx > 0 ? 1 : -1;
+    }
     clearDownGesture(true);
     stageRuntime.punchHitCount = 0;
     player.punchTimer = PLAYER_PUNCH_DURATION;
@@ -863,12 +871,13 @@ export function updatePlayer(dt) {
     if (world3D.playerAnim) {
       world3D.playerAnim.play('Punch', {
         loop: THREE.LoopOnce,
-        timeScale: 1.75,
+        timeScale: 1.95,
         fade: 0.05,
         force: true
       });
     }
-    player.vx = sanitizeVelocity(player.vx + player.facing * 2.1, 12);
+    const punchBoost = player.grounded ? 1.8 : 0.6;
+    player.vx = sanitizeVelocity(player.vx + player.facing * punchBoost, 12);
   }
 
   // 上下押しっぱなし連続昇降ロックの解除判定（入力緩和または横移行で即解除）
@@ -935,6 +944,7 @@ export function updatePlayer(dt) {
         player.onLadder = lad;
         player.onElevator = null;
         player.grounded = false;
+        isKnockbackFalling = false;
         clearDownGesture();
         punchBufferTimer = 0;
         player.vx = 0;
@@ -958,6 +968,7 @@ export function updatePlayer(dt) {
         player.onElevator = null;
         player.y = lad.yTop - 0.14;
         player.grounded = false;
+        isKnockbackFalling = false;
         clearDownGesture();
         punchBufferTimer = 0;
         player.vx = 0;
@@ -1019,10 +1030,11 @@ export function updatePlayer(dt) {
         }
       }
     } else if (topConnected && player.y >= lad.yTop) {
-      // 上階へ登り切り（上押しっぱなしによる連続登り防止ロック付与）
+      // 上階へ登り切り（上押しっぱなしによる連続登り防止ロック付与・はしご中の誤パンチ予約を破棄）
       player.y = lad.yTop;
       player.currentFloorIdx = lad.toFloor;
       player.onLadder = null;
+      punchBufferTimer = 0;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 1;
@@ -1030,10 +1042,11 @@ export function updatePlayer(dt) {
       player.fallStartY = player.y;
       tryRecordCurrentSafePoint(stageDef);
     } else if (player.y <= lad.yBottom) {
-      // 下階へ降り切り（下押しっぱなしによる連続降り・誤ジェスチャー防止ロック付与）
+      // 下階へ降り切り（下押しっぱなしによる連続降り・誤ジェスチャー防止ロック付与・はしご中の誤パンチ予約を破棄）
       player.y = lad.yBottom;
       player.currentFloorIdx = lad.fromFloor;
       player.onLadder = null;
+      punchBufferTimer = 0;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = -1;
@@ -1047,12 +1060,13 @@ export function updatePlayer(dt) {
       absMx > absMy * 1.15 &&
       my >= -0.15
     ) {
-      // 上端付近での横スムーズ離脱（下押し中の誤離脱防止＋直前同一はしご限定 CD＋上ロック）
+      // 上端付近での横スムーズ離脱（下押し中の誤離脱防止＋直前同一はしご限定 CD＋上ロック・はしご中の誤パンチ予約を破棄）
       const targetFl = stageDef.floors[lad.toFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yTop;
       player.y = landY;
       player.currentFloorIdx = lad.toFloor;
       player.onLadder = null;
+      punchBufferTimer = 0;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 1;
@@ -1067,12 +1081,13 @@ export function updatePlayer(dt) {
       absMx > absMy * 1.15 &&
       my <= 0.15
     ) {
-      // 下端付近での横スムーズ離脱（上押し中の誤即離脱防止＋直前同一はしご限定 CD＋下ロック）
+      // 下端付近での横スムーズ離脱（上押し中の誤即離脱防止＋直前同一はしご限定 CD＋下ロック・はしご中の誤パンチ予約を破棄）
       const targetFl = stageDef.floors[lad.fromFloor];
       const landY = targetFl ? getFloorY(targetFl, player.x) : lad.yBottom;
       player.y = landY;
       player.currentFloorIdx = lad.fromFloor;
       player.onLadder = null;
+      punchBufferTimer = 0;
       lastExitedLadder = lad;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = -1;
@@ -1146,6 +1161,7 @@ export function updatePlayer(dt) {
       player.vy = PLAYER_JUMP_VY;
       player.grounded = false;
       player.onElevator = null;
+      isKnockbackFalling = false;
       clearDownGesture();
       ladderContinueLockDir = 0;
       player.coyoteTimer = 0;
@@ -1280,6 +1296,7 @@ export function updatePlayer(dt) {
         const fallDist = (!wasOnThisFloor && !steppingOffElevToFloor && player.wasFalling)
           ? (player.fallStartY - floorY)
           : 0;
+        const wasKnockbackFall = isKnockbackFalling;
 
         player.y = floorY;
         player.vy = 0;
@@ -1288,11 +1305,12 @@ export function updatePlayer(dt) {
         player.currentFloorIdx = i;
         player.wasFalling = false;
         player.fallStartY = floorY;
+        isKnockbackFalling = false;
         ladderCeilingBlockFloorIdx = -1;
         landedOnSolidFloor = true;
 
-        // 高所落下ダメージ判定（離陸点基準 >= 2.30 ユニット・点滅無敵時のみノーダメージ／ハイパー中も有効）
-        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0) {
+        // 高所落下ダメージ判定（離陸点基準 >= 2.30 ユニット・点滅無敵または接触ノックバック落下時はノーダメージ／ハイパー中も有効）
+        if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0 && !wasKnockbackFall) {
           hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
           return;
         }
@@ -1319,6 +1337,7 @@ export function updatePlayer(dt) {
           player.onElevator = plat;
           player.wasFalling = false;
           player.fallStartY = plat.y;
+          isKnockbackFalling = false;
           ladderCeilingBlockFloorIdx = -1;
           break;
         }
@@ -1334,6 +1353,12 @@ export function updatePlayer(dt) {
     // ------------------------------------------------------------------------
     if (stageDef.hasAbyss) {
       if (player.y < ABYSS_Y) {
+        if (isKnockbackFalling) {
+          isKnockbackFalling = false;
+          player.invulnTimer = Math.max(player.invulnTimer, 0.65);
+          warpPlayerToSafeRecovery();
+          return;
+        }
         hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: true, label: 'FALL -1' });
         return;
       }
@@ -1342,15 +1367,17 @@ export function updatePlayer(dt) {
       const floor0 = stageDef.floors[0];
       const f0Y = floor0 ? getFloorY(floor0, player.x) : 0;
       const fallDist = player.wasFalling ? (player.fallStartY - f0Y) : 0;
+      const wasKnockbackFall = isKnockbackFalling;
       player.y = f0Y;
       player.vy = 0;
       player.grounded = true;
       player.currentFloorIdx = 0;
       player.wasFalling = false;
       player.fallStartY = f0Y;
+      isKnockbackFalling = false;
       ladderCeilingBlockFloorIdx = -1;
 
-      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0) {
+      if (fallDist >= PLAYER_FALL_DAMAGE_THRESHOLD && player.invulnTimer <= 0 && !wasKnockbackFall) {
         hurtPlayer(-player.facing, { isFallDamage: true, fromAbyss: false, label: 'FALL -1' });
         return;
       }
@@ -1396,7 +1423,10 @@ export function updatePlayer(dt) {
 
     if (world3D.playerAnim && player.punchTimer <= 0) {
       if (!player.grounded) {
-        // ジャンプ中は WalkJump モーションを維持
+        // 空中パンチ終了後は構えっぱなしにせず滑らかに腕を下ろす
+        if (world3D.playerAnim.currentName === 'Punch') {
+          world3D.playerAnim.play('Idle', { fade: 0.14 });
+        }
       } else if (player.isCrouching && activeGesture !== null) {
         world3D.playerAnim.play(activeGesture, { loop: THREE.LoopRepeat, fade: 0.12 });
       } else if (Math.abs(player.vx) > 2.4) {

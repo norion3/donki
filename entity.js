@@ -1,13 +1,12 @@
 /**
  * entity.js
- * @version v1.10 (Barrel Ladder-Drop Rotation Fix, Loop-Scaled Power/Drop/Chase, Multi-Hit Punch, All-Coins Bonus & Particle Z Sync - Phase 9)
+ * @version v1.11 (Punch Recoil Penetration Fix, 50m Can Interval Unification, Audio Delay/All-Coins SFX & Jump-Over Multi-Hit Fix - Phase 8)
  * @changes
- *   - updateBarrels() におけるはしご直下落下時の樽回転バグを修正（rotation.x を常に 0 固定とし、onLadderDrop 中は rotation.y を Math.PI * 0.5 へ expLerp しつつ rotation.z += dt * 10.5 で横長縦転がり、着地後は rotation.y を 0 へ滑らか復帰）
- *   - updateCratesAndPickups() にてハイパー電池取得時の持続時間を周回別 diff.powerDuration（フォールバック POWER_UP_DURATION）へ同期
- *   - 25m タルのはしご直下落下率へ周回倍率 diff.barrelLadderDropMul・下階狙い落とし（+0.12）・昇降中直撃緩和（-0.10・[0.08, 0.55] クランプ）を適用し、updateFireballs() の追跡率へ diff.fireballChaseProb を適用
- *   - 1 パンチ同時複数撃破ヘルパー registerPunchHit()（2 体目 DOUBLE HIT! / 3 体目以降 MULTI HIT! 固定 +100・無限湧きは awarded > 0 限定・木箱は hitByPunch 限定）を追加
- *   - 木箱ドロップコインへ fromCrate = true を付与し、初期配置コイン全回収時の ALL COINS +600!（最終枚のみ playLoopCelebrate() 単体再生＋金粒子 10 粒）を追加
- *   - 各エンティティの破壊・弾かれ・取得・補充・ウェーブパーティクルの Z 座標を現在 Z（Z_LAYERS）へ同期
+ *   - world_state.js から workBuffers をインポートし、applySafePunchRecoil() 内で workBuffers.punchBox.active = false を即時適用（硬い敵に通常パンチが弾かれた同一サブステップ内の後続貫通・二重反動を遮断）
+ *   - updateConveyorsAndCans() の 50m エネルギー缶スポーン間隔を Math.max(1.8, sp.interval * canIntervalMul) へ一本化
+ *   - updateStageTimers() のタイムアウト再充填 SE を sound.playBonus(0.28) へ遅延再生化し、0ms 音被りを解消
+ *   - updateCratesAndPickups() の初期配置コイン全回収（ALL COINS +600!）SE を sound.playAllCoins() へ切替
+ *   - タル・缶・ジャッキ・火の玉のパンチ撃破時における同時複数撃破カウント条件を (awarded > 0 || entity.countedForCap) へ改善（飛び越え済み個体の同時パンチを正しくカウントしつつ上限超過後の遅延稼ぎ封鎖を維持）
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -43,6 +42,7 @@ import {
   player,
   stageRuntime,
   entities,
+  workBuffers,
   swapRemoveAt,
   addScore,
   enqueueFloatText
@@ -213,10 +213,12 @@ function registerPunchHit(wx, wy) {
 /**
  * 硬い敵（鉄タル・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
  * - 基本反動を 2.0 へ軽減し、背後 0.45u が島端または杭穴（あるいはリフト乗車中）なら 0.6 へ抑制して自爆落下を防止
+ * - 同一サブステップ内の後続エンティティ貫通・二重反動を防ぐため workBuffers.punchBox.active を即時 false 化
  * @param {object} stageDef
  */
 function applySafePunchRecoil(stageDef) {
   player.punchTimer = 0;
+  workBuffers.punchBox.active = false;
   const recoilDir = player.facing >= 0 ? -1 : 1;
   const probeX = player.x + recoilDir * 0.45;
   const fl = stageDef && stageDef.floors ? stageDef.floors[player.currentFloorIdx] : null;
@@ -344,7 +346,7 @@ function updateStageTimers(dt, diff, inReadyGrace) {
           gameState.bonusTimer = BONUS_TIMER_REFILL;
           gameState.bonusTickAccum = 0;
           gameState.hudDirty = true;
-          sound.playBonus();
+          sound.playBonus(0.28);
           spawnParticles(
             player.x,
             Math.max(0.4, player.y + 0.65),
@@ -561,7 +563,7 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
           isIron ? 'yellow' : 'amber',
           true
         );
-        if (awarded > 0) {
+        if (awarded > 0 || b.countedForCap) {
           registerPunchHit(bx, by + 0.42);
         }
         removeEntityMesh(b.mesh);
@@ -644,7 +646,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
     }
   }
 
-  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul を適用）
+  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul へ一本化）
   if (!inReadyGrace) {
     const canIntervalMul = Math.max(0.5, safeFinite(diff && diff.canIntervalMul, 1.0));
     const spawners = stageRuntime.canSpawnTimers;
@@ -652,7 +654,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
       const sp = spawners[i];
       sp.timer -= dt;
       if (sp.timer <= 0) {
-        sp.timer = sp.interval * canIntervalMul;
+        sp.timer = Math.max(1.8, sp.interval * canIntervalMul);
         if (entities.cans.length < 7) {
           let dir = 1;
           for (let c = 0; c < conveyors.length; c++) {
@@ -773,7 +775,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
       const cy = can.y;
       const cz = safeFinite(can.z, Z_LAYERS.HAZARD);
       const awarded = awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, cx, cy + 0.35, 'SMASH!', 'amber', true);
-      if (awarded > 0) {
+      if (awarded > 0 || can.countedForCap) {
         registerPunchHit(cx, cy + 0.75);
       }
       removeEntityMesh(can.mesh);
@@ -894,7 +896,7 @@ function updateJacks(dt, stageDef, punchBox) {
         const jx = jk.x;
         const jy = jk.y;
         const awarded = awardSpawnedEntityScore(jk, SCORE_VALUES.SMASH_JACK, isPower, jx, jy + 0.35, 'JACK SMASH!', 'yellow', true);
-        if (awarded > 0) {
+        if (awarded > 0 || jk.countedForCap) {
           registerPunchHit(jx, jy + 0.75);
         }
         removeEntityMesh(jk.mesh);
@@ -1350,7 +1352,7 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
         const fx = fb.x;
         const fy = fb.y;
         const awarded = awardSpawnedEntityScore(fb, SCORE_VALUES.SMASH_FIREBALL, isPower, fx, fy + 0.4, 'EXTINGUISH!', 'yellow', true);
-        if (awarded > 0) {
+        if (awarded > 0 || fb.countedForCap) {
           registerPunchHit(fx, fy + 0.80);
         }
         removeEntityMesh(fb.mesh);
@@ -1564,8 +1566,8 @@ function updateCratesAndPickups(dt, punchBox, diff) {
         }
 
         if (triggeredAllCoins) {
-          if (typeof sound.playLoopCelebrate === 'function') {
-            sound.playLoopCelebrate();
+          if (typeof sound.playAllCoins === 'function') {
+            sound.playAllCoins();
           } else {
             sound.playBonus();
           }

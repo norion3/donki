@@ -1,9 +1,10 @@
 /**
  * audio.js
- * @version v1.5 (Subtle 3-Note Loop Celebration Chime SFX for 100m 6F Reunion - Phase 2)
+ * @version v1.6 (Low-End Boss Stomp/Barrel Drop Fix, All-Coins Lead SFX & Scheduled Delay Support - Phase 4)
  * @changes
- *   - 100m 6F 合流時の控えめな 3 音トライアングル和音チャイム playLoopCelebrate()（C6→E6→G6・最大音量 0.13・ダッキング無し・尺 0.44s）を追加
- *   - MIN_INTERVAL_MS へ loopCelebrate（220ms）を追加し、統合エクスポート sound オブジェクトへ playLoopCelebrate を公開
+ *   - playBossStomp() の重低音ボディを 132Hz → 64Hz＋倍音パンチ 196Hz → 84Hz、playBarrelDrop() を 175Hz → 105Hz へ修正し、高音折り返しバグの原因となっていた computeBodyFreq() / LOW_BODY_FOLD_HZ を削除
+ *   - ALL COINS +600! 専用主役 SE playAllCoins()（C6→E6→G6→C7・gain 0.22〜0.24・ダッキング付き）を新設し、MIN_INTERVAL_MS.allCoins および sound.playAllCoins を公開
+ *   - playGameOver(delaySec = 0)・playClear(isLoopClear = false, delaySec = 0)・playBonus(delaySec = 0) へ Web Audio クロック基準の遅延再生パラメータを追加（pauseBgm() は即時実行）し、切れ際警告コメントを実定数へ整合
  *
  * Tier 1 基盤モジュール：GRAVITY iOS WebKit 最適化 Pure Web Audio API 動的音響エンジン
  */
@@ -24,8 +25,6 @@ const MUTE_SUSPEND_DELAY_MS = 25;
 
 /** iPhone 内蔵スピーカー最適化：耳障りな 2.5〜4kHz のピークを和らげるマスターローパス */
 const MASTER_LOWPASS_HZ = 2850;
-/** 150Hz 未満の再生限界を補う低域ボディ折り返し閾値 */
-const LOW_BODY_FOLD_HZ = 310;
 
 /** ペア／ソース別クールダウン（物理衝突の微振動連打を根絶） */
 const PAIR_COOLDOWN_MS = 650;
@@ -70,7 +69,8 @@ const MIN_INTERVAL_MS = Object.freeze({
   bossClimb: 110,
   timeWarn: 240,
   helpCall: 180,
-  loopCelebrate: 220
+  loopCelebrate: 220,
+  allCoins: 200
 });
 
 /**
@@ -188,7 +188,7 @@ const BGM_TRACKS = Object.freeze({
       1, 0, 2, 3, 2, 1, 2, 0
     ])
   }),
-  // HYPER POWER（168 BPM：高揚感のある高速32ステップ専用ループ・残り1.5秒でピッチ＆テンポ上昇）
+  // HYPER POWER（168 BPM：高揚感のある高速32ステップ専用ループ・残りPOWER_UP_WARN_SEC(1.1秒)でピッチ＆テンポ上昇）
   hyper: Object.freeze({
     bpm: 168,
     bassGain: 0.095,
@@ -343,21 +343,6 @@ function getCachedNoiseBuffer(ctx) {
 function safeExpVal(val) {
   const v = safeFinite(val, SAFE_EXP_FLOOR);
   return v < SAFE_EXP_FLOOR ? SAFE_EXP_FLOOR : v;
-}
-
-/**
- * iPhone スピーカー帯域補正：低音域は完全五度下（2/3）を安全域へ折り返すボディ周波数を算出
- * @param {number} freq
- * @returns {number}
- */
-function computeBodyFreq(freq) {
-  const f = Math.max(80, safeFinite(freq, 220));
-  if (f < LOW_BODY_FOLD_HZ) {
-    // 150Hz 未満へ落ち込む場合は1オクターブ上へ折り返し聴感を維持
-    const fifthBelow = f * (2 / 3);
-    return fifthBelow < 155 ? f * 1.5 : fifthBelow;
-  }
-  return f * 0.5;
 }
 
 /**
@@ -624,7 +609,7 @@ export function pauseBgm() {
 }
 
 /**
- * プレイ状態に応じて 8bit BGM（4面別アレンジ／ハイパー専用曲／残り1.5秒警告）を同期制御する
+ * プレイ状態に応じて 8bit BGM（4面別アレンジ／ハイパー専用曲／残りPOWER_UP_WARN_SEC(1.1秒)警告）を同期制御する
  * @param {{active?: boolean, stageIndex?: number, isPower?: boolean, isPowerWarn?: boolean}} [opts]
  */
 export function syncBgm(opts = {}) {
@@ -1084,7 +1069,7 @@ export function resetAudioRuntime() {
 }
 
 /* ============================================================================
- * 7. 全24種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
+ * 7. 全25種 動的波形合成効果音（レトロポップ × iPhoneスピーカー最適化）
  * ========================================================================== */
 
 /** 1) ジャンプ */
@@ -1112,8 +1097,7 @@ export function playBarrelDrop(sourceKey = null) {
   if (!a || !allowByTypeInterval('barrelDrop') || !allowByPairCooldown(sourceKey)) return;
   const t = a.ctx.currentTime;
   const mul = computeDensityGainScale() * getSupportDuckingScale();
-  const bodyHz = computeBodyFreq(185);
-  scheduleTone(a.ctx, a.dest, { type: 'triangle', freq: bodyHz, endFreq: Math.max(120, bodyHz * 0.65), duration: 0.09, gain: 0.20 * mul, startTime: t });
+  scheduleTone(a.ctx, a.dest, { type: 'triangle', freq: 175, endFreq: 105, duration: 0.09, gain: 0.20 * mul, startTime: t });
   scheduleNoise(a.ctx, a.dest, { filterType: 'lowpass', freq: 880, endFreq: 380, q: 0.9, duration: 0.06, gain: 0.14 * mul, startTime: t });
 }
 
@@ -1148,11 +1132,12 @@ export function playStomp() {
   scheduleTone(a.ctx, a.dest, { type: 'triangle', freq: 660, endFreq: 987.77, duration: 0.12, gain: 0.24, startTime: t + 0.055 });
 }
 
-/** 7) ボーナス（タル飛び越え・コイン取得） */
-export function playBonus() {
+/** 7) ボーナス（タル飛び越え・コイン取得・任意遅延再生対応） */
+export function playBonus(delaySec = 0) {
   const a = getPlayableAudio();
   if (!a || !allowByTypeInterval('bonus')) return;
-  const t = a.ctx.currentTime;
+  const safeDelay = clamp(safeFinite(delaySec, 0), 0, 2.0);
+  const t = a.ctx.currentTime + safeDelay;
   const scale = computeDensityGainScale();
   scheduleTone(a.ctx, a.dest, { type: 'triangle', freq: 880.0, endFreq: 880.0, duration: 0.075, gain: 0.20 * scale, startTime: t });
   scheduleTone(a.ctx, a.dest, { type: 'triangle', freq: 1318.51, endFreq: 1318.51, duration: 0.14, gain: 0.22 * scale, startTime: t + 0.055 });
@@ -1218,13 +1203,14 @@ export function playConveyorWarn() {
   scheduleTone(a.ctx, a.dest, { type: 'square', freq: 466.16, endFreq: 466.16, duration: 0.065, gain: 0.11 * mul, filterFreq: 1700, startTime: t + 0.075 });
 }
 
-/** 13) ステージクリア／周回クリアファンファーレ（主役音・BGM即停止） */
-export function playClear(isLoopClear = false) {
+/** 13) ステージクリア／周回クリアファンファーレ（主役音・BGM即停止・任意遅延再生対応） */
+export function playClear(isLoopClear = false, delaySec = 0) {
   pauseBgm();
   const a = getPlayableAudio();
   if (!a || !allowByTypeInterval('clear')) return;
   triggerLeadDucking(360);
-  const t = a.ctx.currentTime;
+  const safeDelay = clamp(safeFinite(delaySec, 0), 0, 2.0);
+  const t = a.ctx.currentTime + safeDelay;
   const notes = isLoopClear
     ? [
         [523.25, 0.00, 0.10],
@@ -1257,13 +1243,14 @@ export function playClear(isLoopClear = false) {
   }
 }
 
-/** 14) ゲームオーバー終幕音（主役音・BGM即停止） */
-export function playGameOver() {
+/** 14) ゲームオーバー終幕音（主役音・BGM即停止・任意遅延再生対応） */
+export function playGameOver(delaySec = 0) {
   pauseBgm();
   const a = getPlayableAudio();
   if (!a || !allowByTypeInterval('gameOver')) return;
   triggerLeadDucking(360);
-  const t = a.ctx.currentTime;
+  const safeDelay = clamp(safeFinite(delaySec, 0), 0, 2.0);
+  const t = a.ctx.currentTime + safeDelay;
   const notes = [
     [392.00, 0.00, 0.15],
     [369.99, 0.16, 0.15],
@@ -1446,11 +1433,10 @@ export function playBossStomp() {
   if (!a || !allowByTypeInterval('bossStomp')) return;
   triggerLeadDucking(260);
   const t = a.ctx.currentTime;
-  const bodyHz = computeBodyFreq(170);
   scheduleTone(a.ctx, a.dest, {
     type: 'triangle',
-    freq: bodyHz,
-    endFreq: Math.max(76, bodyHz * 0.42),
+    freq: 132,
+    endFreq: 64,
     duration: 0.20,
     attack: 0.003,
     gain: 0.30,
@@ -1459,8 +1445,8 @@ export function playBossStomp() {
   });
   scheduleTone(a.ctx, a.dest, {
     type: 'square',
-    freq: 148,
-    endFreq: 72,
+    freq: 196,
+    endFreq: 84,
     duration: 0.14,
     attack: 0.003,
     gain: 0.16,
@@ -1610,6 +1596,33 @@ export function playLoopCelebrate() {
   });
 }
 
+/** 25) 初期配置コイン全回収（ALL COINS +600!）専用主役アルペジオ（C6→E6→G6→C7・ダッキング付き） */
+export function playAllCoins() {
+  const a = getPlayableAudio();
+  if (!a || !allowByTypeInterval('allCoins')) return;
+  triggerLeadDucking(320);
+  const t = a.ctx.currentTime;
+  const notes = [
+    [1046.50, 0.00, 0.085, 0.22],
+    [1318.51, 0.06, 0.085, 0.225],
+    [1567.98, 0.12, 0.095, 0.23],
+    [2093.00, 0.18, 0.22,  0.24]
+  ];
+  for (let i = 0; i < notes.length; i++) {
+    const [freq, offset, dur, gain] = notes[i];
+    scheduleTone(a.ctx, a.dest, {
+      type: 'triangle',
+      freq,
+      endFreq: freq,
+      duration: dur,
+      attack: 0.004,
+      gain,
+      filterFreq: 2650,
+      startTime: t + offset
+    });
+  }
+}
+
 /* ============================================================================
  * 8. 統合オブジェクトエクスポート（既存呼び出し規約との親和性確保）
  * ========================================================================== */
@@ -1646,5 +1659,6 @@ export const sound = Object.freeze({
   playBossClimb,
   playTimeWarn,
   playHelpCall,
-  playLoopCelebrate
+  playLoopCelebrate,
+  playAllCoins
 });

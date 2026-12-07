@@ -1,8 +1,8 @@
 /**
  * main.js
- * @version v1.7 (Quick-Reset Button Logic & Binding Removal - Phase 5)
+ * @version v1.8 (initNewRunState Redundant Argument Fix - Phase 9)
  * @changes
- *   - リスタートボタン撤去に伴い setResetConfirmUI インポート・2 タップ確認ステート（isResetConfirmArmed / resetConfirmTimerId / RESET_CONFIRM_TIMEOUT_MS）・clearResetConfirm()・handleQuickResetTap()・bindSafeTap(uiRefs.btnQuickReset, ...) および各所の clearResetConfirm() 呼び出しを完全削除
+ *   - 起動処理 bootApplication() の initNewRunState(false, false) から不要な第 2 引数を削除し initNewRunState(false) へ修正
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -816,7 +816,7 @@ function bootApplication() {
   bindLayoutListeners();
 
   // 8) ロード完了まで進行停止状態で 25m ステージを先行構築し、Layer 1 スピナーを維持したままループ開始
-  initNewRunState(false, false);
+  initNewRunState(false);
   buildActiveStageScene();
   startMainLoop();
 

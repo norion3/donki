@@ -1,11 +1,10 @@
 /**
  * stages.js
- * @version v1.7 (25m Barrel Stack Z Tightening & 75m Stage 3 Balance Calibration - Phase 2)
+ * @version v1.8 (Stage Coin/Ladder Overlap Fixes, 75m Spawn/Battery Repositioning & 100m Battery/Coin Calibration - Phase 2)
  * @changes
- *   - 25m（STAGE_25M）の装飾タル山 barrelStack の Z 座標を -0.26 / -0.26 / +0.20 / -0.03 へ密着最適化（スリム化タルの前後隙間浮きを防止）
- *   - 75m（STAGE_75M）の炎の敵（fireballConfig）から中島スポーンを完全撤去し、初期1体を右島1（floorIdx: 5, x: 4.35）・2体目を左島1F（floorIdx: 0, x: -4.65）へ配置、L1最大1体（maxCountL1: 1）・上限2体（maxCountCap: 2）・5F侵入制限（maxFloorIdx: 8）を設定
- *   - 75m（STAGE_75M）の右島はしご4本を x: 3.25 / 4.25、右島コインを x: 3.75、右島1木箱を左島1F（x: -3.40）へ移設し、ジャッキ（startX: -3.10, speed: 2.25, dropEdgeX: 5.05）のはしご直撃を解消
- *   - 75m（STAGE_75M）のリフト幅を 1.66・速度を 1.05、右島4の高さを 9.20、巡回敵2体の速度を 1.05 / 1.00 へ微調整
+ *   - 50m（STAGE_50M）の 2F コインを x: 0.0 → -1.10 へ移動（はしご重複を解消）
+ *   - 75m（STAGE_75M）の開始位置 playerSpawn.x を -4.15 → -4.65、左島はしごを -4.2 → -4.05、左島 1F 木箱を -3.40 → -3.35 へ調整し、電池を左島 2F（floorIdx: 1, x: -3.40）から右島 3（floorIdx: 7, x: 3.75）へ移設
+ *   - 100m（STAGE_100M）の 2F コインを x: -3.75 → -0.55、3F コインを x: ±1.2 → ±0.60 へ移動し、5F 電池（floorIdx: 4, x: 1.65）を 4F（floorIdx: 3, x: 0.65）へ移設
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -369,12 +368,12 @@ const STAGE_50M = finalizeStageDef({
     { floorIdx: 3, x: 1.60 }
   ],
   coins: [
-    { floorIdx: 0, x: -1.8 },
-    { floorIdx: 1, x:  0.0 },
-    { floorIdx: 2, x:  4.0 },
-    { floorIdx: 3, x: -2.0 },
-    { floorIdx: 4, x: -3.2 },
-    { floorIdx: 4, x:  3.2 }
+    { floorIdx: 0, x: -1.8  },
+    { floorIdx: 1, x: -1.10 },
+    { floorIdx: 2, x:  4.0  },
+    { floorIdx: 3, x: -2.0  },
+    { floorIdx: 4, x: -3.2  },
+    { floorIdx: 4, x:  3.2  }
   ]
 });
 
@@ -417,7 +416,7 @@ const STAGE_75M = finalizeStageDef({
   ],
   ladders: [
     // 左島連絡はしご
-    { x: -4.2,  fromFloor: 0, toFloor: 1 },
+    { x: -4.05, fromFloor: 0, toFloor: 1 },
     // 中央島はしご塔（±0.36 ジグザグ配置）
     { x: -0.36, fromFloor: 2, toFloor: 3 },
     { x:  0.36, fromFloor: 3, toFloor: 4 },
@@ -459,7 +458,7 @@ const STAGE_75M = finalizeStageDef({
       { floorIdx: 0, x: -4.65 }
     ]
   },
-  playerSpawn: { floorIdx: 0, x: -4.15, facing: 1 },
+  playerSpawn: { floorIdx: 0, x: -4.65, facing: 1 },
   boss: {
     floorIdx: 9,
     x: -3.75,
@@ -477,11 +476,11 @@ const STAGE_75M = finalizeStageDef({
   ],
   crates: [
     { floorIdx: 9, x: -1.40, hasBattery: false },
-    { floorIdx: 0, x: -3.40, hasBattery: false },
+    { floorIdx: 0, x: -3.35, hasBattery: false },
     { floorIdx: 9, x:  2.5,  hasBattery: false }
   ],
   batteries: [
-    { floorIdx: 1, x: -3.40 },
+    { floorIdx: 7, x:  3.75 },
     { floorIdx: 9, x:  3.45 }
   ],
   coins: [
@@ -599,14 +598,14 @@ const STAGE_100M = finalizeStageDef({
   ],
   batteries: [
     { floorIdx: 1, x: -3.80 },
-    { floorIdx: 4, x:  1.65 }
+    { floorIdx: 3, x:  0.65 }
   ],
   coins: [
     { floorIdx: 0, x:  0.0  },
-    { floorIdx: 1, x: -3.75 },
+    { floorIdx: 1, x: -0.55 },
     { floorIdx: 1, x:  1.60 },
-    { floorIdx: 2, x: -1.2  },
-    { floorIdx: 2, x:  1.2  },
+    { floorIdx: 2, x: -0.60 },
+    { floorIdx: 2, x:  0.60 },
     { floorIdx: 3, x: -3.45 },
     { floorIdx: 3, x:  3.45 }
   ]

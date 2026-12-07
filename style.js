@@ -1,9 +1,9 @@
 /**
  * style.js
- * @version v1.10 (Opening Cutscene Quip 1.55s Timing & Quick-Reset Button CSS Removal - Phase 3)
+ * @version v1.11 (Right-Thumb Ergonomic Shift for Jump/Punch Buttons & Debug Button Slimming - Phase 5)
  * @changes
- *   - 初回オープニング台詞用スタイル .float-text.is-quip.is-op-quip（1.55s・発声ポインター継承）および rtdkOpQuipHold キーフレームを追加（プレイ開始後の OP 台詞居残り 0.00s 化）
- *   - リスタートボタン撤去に伴い #btn-quick-reset / #btn-quick-reset.is-confirm / .util-btn.is-hidden を削除
+ *   - 右手の親指位置に合わせ、ジャンプ＆パンチボタンを全サイズ帯で左へシフト（標準 20/97px・SE 18/92px・Pro Max 24/106px・低高 14/80px）し、あわせて #right-controls の幅を拡張
+ *   - #btn-debug を width: 52px・横 Hit Slop ±1px（right/left: -1px）へスリム化し、全画面幅（375px〜Pro Max・最狭境界 381px 含む）でパンチ／音量／ジョグとの完全絶縁を確保
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -833,7 +833,7 @@ html, body {
 /* 右手エリア：文字なしカスタムSVGパンチ(62px) ＆ ジャンプ(70px)・約15°の自然な親指弧 */
 #right-controls {
   position: relative;
-  width: 152px;
+  width: 160px;
   height: var(--deck-height);
   flex-shrink: 0;
   pointer-events: none;
@@ -869,7 +869,7 @@ html, body {
 }
 
 #btn-punch {
-  right: 89px;
+  right: 97px;
   bottom: 35px;
   width: 62px;
   height: 62px;
@@ -879,7 +879,7 @@ html, body {
 }
 
 #btn-jump {
-  right: 12px;
+  right: 20px;
   bottom: 11px;
   width: 70px;
   height: 70px;
@@ -1083,7 +1083,7 @@ html, body {
   bottom: calc(var(--safe-bottom) + 46px);
   transform: translateX(-50%);
   z-index: 60;
-  width: 68px;
+  width: 52px;
   height: 26px;
   border-radius: 13px;
   background-color: rgba(15, 23, 42, 0.84);
@@ -1103,14 +1103,14 @@ html, body {
   transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
-/* 下段ユーティリティの Hit Slop と絶縁しつつ上・左右の押しやすさを確保 */
+/* 下段ユーティリティおよび左シフト後パンチボタンと全画面幅で絶縁しつつ上側の押しやすさを確保 */
 #btn-debug::after {
   content: "";
   position: absolute;
   top: -4px;
-  right: -5px;
+  right: -1px;
   bottom: 0;
-  left: -5px;
+  left: -1px;
   border-radius: 16px;
 }
 
@@ -1345,18 +1345,18 @@ html, body {
   }
 
   #right-controls {
-    width: 142px;
+    width: 150px;
   }
 
   #btn-punch {
-    right: 84px;
+    right: 92px;
     bottom: 32px;
     width: 58px;
     height: 58px;
   }
 
   #btn-jump {
-    right: 10px;
+    right: 18px;
     bottom: 10px;
     width: 66px;
     height: 66px;
@@ -1375,18 +1375,18 @@ html, body {
   }
 
   #right-controls {
-    width: 162px;
+    width: 172px;
   }
 
   #btn-punch {
-    right: 96px;
+    right: 106px;
     bottom: 36px;
     width: 64px;
     height: 64px;
   }
 
   #btn-jump {
-    right: 14px;
+    right: 24px;
     bottom: 12px;
     width: 72px;
     height: 72px;
@@ -1417,18 +1417,18 @@ html, body {
   }
 
   #right-controls {
-    width: 132px;
+    width: 138px;
   }
 
   #btn-punch {
-    right: 74px;
+    right: 80px;
     bottom: 26px;
     width: 48px;
     height: 48px;
   }
 
   #btn-jump {
-    right: 8px;
+    right: 14px;
     bottom: 6px;
     width: 58px;
     height: 58px;

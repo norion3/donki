@@ -1,8 +1,8 @@
 /**
  * world_state.js
- * @version v1.6 (Stage Coins Remaining & Single-Punch Multi-Hit Counter - Phase 2)
+ * @version v1.7 (50m Energy Can Spawn Interval Base Value Fix - Phase 3)
  * @changes
- *   - stageRuntime へ初期配置コイン残数 stageCoinsRemaining（prepareStageState() で def.coins.length 初期化）および 1 パンチ内同時撃破カウンタ punchHitCount を追加し、purgeWorldState() / prepareStageState() で確実にリセット
+ *   - prepareStageState() の 50m エネルギー缶スポーンタイマー canSpawnTimers 初期 interval を基準値 cfg.interval のまま保持するよう修正（entity.js 側の canIntervalMul との二重スケーリングを解消）
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -559,7 +559,7 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
     stageRuntime.canSpawnTimers.push({
       floorIdx: cfg.floorIdx,
       timer: 1.2 + i * 1.1,
-      interval: Math.max(1.8, cfg.interval / diff.conveyorSpeedMul),
+      interval: cfg.interval,
       speed: cfg.speed * diff.conveyorSpeedMul
     });
   }
