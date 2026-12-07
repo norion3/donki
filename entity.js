@@ -1,12 +1,11 @@
 /**
  * entity.js
- * @version v1.11 (Punch Recoil Penetration Fix, 50m Can Interval Unification, Audio Delay/All-Coins SFX & Jump-Over Multi-Hit Fix - Phase 8)
+ * @version v1.12 (50m High-Volt Blue Can & 2-Hit Spiky Enemy with Stun/Safe Pushback - Phase 8)
  * @changes
- *   - world_state.js から workBuffers をインポートし、applySafePunchRecoil() 内で workBuffers.punchBox.active = false を即時適用（硬い敵に通常パンチが弾かれた同一サブステップ内の後続貫通・二重反動を遮断）
- *   - updateConveyorsAndCans() の 50m エネルギー缶スポーン間隔を Math.max(1.8, sp.interval * canIntervalMul) へ一本化
- *   - updateStageTimers() のタイムアウト再充填 SE を sound.playBonus(0.28) へ遅延再生化し、0ms 音被りを解消
- *   - updateCratesAndPickups() の初期配置コイン全回収（ALL COINS +600!）SE を sound.playAllCoins() へ切替
- *   - タル・缶・ジャッキ・火の玉のパンチ撃破時における同時複数撃破カウント条件を (awarded > 0 || entity.countedForCap) へ改善（飛び越え済み個体の同時パンチを正しくカウントしつつ上限超過後の遅延稼ぎ封鎖を維持）
+ *   - materials.js から getSpikyDamagedMaterial をインポート
+ *   - updateConveyorsAndCans() へ 50m 高圧ブルー缶（diff.highVoltCanRatio 生成・通常パンチ弾かれ playClang()＋HARD!＋applySafePunchRecoil()・ハイパー破壊 VOLT SMASH!／SMASH_HIGH_VOLT_CAN・飛び越え JUMP_HIGH_VOLT_CAN）を実装
+ *   - isBackProbeUnsafe() を切り出して背後オイル炉チェックを追加し、applySafePunchRecoil() およびトゲ敵 1 発目小反動の背後安全ガードを強化
+ *   - updateEnemies() へトゲ敵（spiky）2 発撃破を実装（stageRuntime.punchSeq による 1 振り 1 ヒット保証・1 発目 CRACK!＋共有ダメージマテリアル切替＋stunTimer = 0.45 ＆ 震え演出＋安全 4 刻み押し出し＋背後安全小反動＋直後 0.20s 接触猶予・2 発目またはハイパー時即 KO ＆ registerPunchHit()）
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -49,6 +48,7 @@ import {
 } from './world_state.js?v=1';
 
 import { sound } from './audio.js?v=1';
+import { getSpikyDamagedMaterial } from './materials.js?v=1';
 import {
   spawnParticles,
   removeEntityMesh,
@@ -211,8 +211,39 @@ function registerPunchHit(wx, wy) {
 }
 
 /**
- * 硬い敵（鉄タル・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
- * - 基本反動を 2.0 へ軽減し、背後 0.45u が島端または杭穴（あるいはリフト乗車中）なら 0.6 へ抑制して自爆落下を防止
+ * プレイヤーの反動先 0.45u に危険領域（島端・杭穴・オイル炉・リフト乗車中）があるか判定
+ * @param {object} stageDef
+ * @param {number} recoilDir
+ * @returns {boolean}
+ */
+function isBackProbeUnsafe(stageDef, recoilDir) {
+  const probeX = player.x + recoilDir * 0.45;
+  const fl = stageDef && stageDef.floors ? stageDef.floors[player.currentFloorIdx] : null;
+
+  if (
+    Boolean(player.onElevator) ||
+    !fl ||
+    !isSolidFloorAt(fl, probeX, entities.rivets, stageRuntime.isCollapsed, 0.05) ||
+    isPointOverPulledRivetHole(player.currentFloorIdx, probeX, entities.rivets)
+  ) {
+    return true;
+  }
+
+  if (stageDef && stageDef.furnaces && stageDef.furnaces.length > 0) {
+    for (let f = 0; f < stageDef.furnaces.length; f++) {
+      const fn = stageDef.furnaces[f];
+      if (fn.floorIdx === player.currentFloorIdx && Math.abs(probeX - fn.x) < 0.65) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 硬い敵（鉄タル・高圧ブルー缶・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
+ * - 基本反動を 2.0 へ軽減し、背後 0.45u が島端・杭穴・オイル炉（あるいはリフト乗車中）なら 0.6 へ抑制して自爆落下／火傷を防止
  * - 同一サブステップ内の後続エンティティ貫通・二重反動を防ぐため workBuffers.punchBox.active を即時 false 化
  * @param {object} stageDef
  */
@@ -220,16 +251,7 @@ function applySafePunchRecoil(stageDef) {
   player.punchTimer = 0;
   workBuffers.punchBox.active = false;
   const recoilDir = player.facing >= 0 ? -1 : 1;
-  const probeX = player.x + recoilDir * 0.45;
-  const fl = stageDef && stageDef.floors ? stageDef.floors[player.currentFloorIdx] : null;
-
-  const backIsUnsafe =
-    Boolean(player.onElevator) ||
-    !fl ||
-    !isSolidFloorAt(fl, probeX, entities.rivets, stageRuntime.isCollapsed, 0.05) ||
-    isPointOverPulledRivetHole(player.currentFloorIdx, probeX, entities.rivets);
-
-  player.vx = recoilDir * (backIsUnsafe ? 0.6 : 2.0);
+  player.vx = recoilDir * (isBackProbeUnsafe(stageDef, recoilDir) ? 0.6 : 2.0);
 }
 
 /**
@@ -615,11 +637,11 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 3. 50m 反転コンベア ＆ エネルギー缶更新（6層 Z 動的回避対応）
+ * 3. 50m 反転コンベア ＆ エネルギー缶／高圧ブルー缶更新（6層 Z 動的回避対応）
  * ========================================================================== */
 
 /**
- * 50m 反転コンベアの方向切替・警告音およびエネルギー缶のスポーン・移動・接触を更新
+ * 50m 反転コンベアの方向切替・警告音およびエネルギー缶／高圧ブルー缶のスポーン・移動・接触を更新
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -646,9 +668,10 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
     }
   }
 
-  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul へ一本化）
+  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul へ一本化・高圧ブルー缶混入）
   if (!inReadyGrace) {
     const canIntervalMul = Math.max(0.5, safeFinite(diff && diff.canIntervalMul, 1.0));
+    const highVoltRatio = clamp(safeFinite(diff && diff.highVoltCanRatio, 0), 0, 0.8);
     const spawners = stageRuntime.canSpawnTimers;
     for (let i = 0; i < spawners.length; i++) {
       const sp = spawners[i];
@@ -666,7 +689,8 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
           const fl = stageDef.floors[sp.floorIdx];
           if (fl) {
             const spawnX = dir > 0 ? fl.xMin + 0.42 : fl.xMax - 0.42;
-            spawnEnergyCanEntity(sp.floorIdx, spawnX, dir, sp.speed, stageDef);
+            const isHighVolt = Math.random() < highVoltRatio;
+            spawnEnergyCanEntity(sp.floorIdx, spawnX, dir, sp.speed, stageDef, isHighVolt);
           }
         }
       }
@@ -769,29 +793,48 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
       can.mesh.rotation.y += dt * 3.0;
     }
 
-    // パンチ破壊
+    // パンチ判定（通常缶は破壊、高圧ブルー缶は通常パンチ弾かれ・ハイパー中のみ粉砕可能）
     if (punchBox.active && intersectsPointBox2D(can.x, can.y + 0.34, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
       const cx = can.x;
       const cy = can.y;
       const cz = safeFinite(can.z, Z_LAYERS.HAZARD);
-      const awarded = awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, cx, cy + 0.35, 'SMASH!', 'amber', true);
-      if (awarded > 0 || can.countedForCap) {
-        registerPunchHit(cx, cy + 0.75);
+      const isHV = Boolean(can.isHighVolt);
+      if (!isHV || isPower) {
+        const basePts = isHV ? SCORE_VALUES.SMASH_HIGH_VOLT_CAN : SCORE_VALUES.SMASH_CAN;
+        const awarded = awardSpawnedEntityScore(
+          can,
+          basePts,
+          isPower,
+          cx,
+          cy + 0.35,
+          isHV ? 'VOLT SMASH!' : 'SMASH!',
+          isHV ? 'yellow' : 'amber',
+          true
+        );
+        if (awarded > 0 || can.countedForCap) {
+          registerPunchHit(cx, cy + 0.75);
+        }
+        removeEntityMesh(can.mesh);
+        swapRemoveAt(entities.cans, i);
+        sound.playSmash();
+        gameState.hitstopTimer = 0.04;
+        gameState.shakeTimer = 0.10;
+        spawnParticles(cx, cy + 0.35, cz, isHV ? 0x38bdf8 : 0xf97316, 14, 5.8);
+        continue;
+      } else {
+        sound.playClang();
+        spawnParticles(cx, cy + 0.35, cz, 0x7dd3fc, 6, 4.0);
+        enqueueFloatText(cx, cy + 0.55, 'HARD!', 'sky');
+        applySafePunchRecoil(stageDef);
       }
-      removeEntityMesh(can.mesh);
-      swapRemoveAt(entities.cans, i);
-      sound.playSmash();
-      gameState.hitstopTimer = 0.04;
-      gameState.shakeTimer = 0.10;
-      spawnParticles(cx, cy + 0.35, cz, 0xf97316, 14, 5.8);
-      continue;
     }
 
     // ジャンプ飛び越えボーナス（2個目以降は DOUBLE! コンボ加算）
     if (!can.jumpedOver && !player.grounded && !player.onLadder) {
       if (Math.abs(player.x - can.x) < 0.54 && player.y > can.y + 0.38 && player.y < can.y + 2.0) {
         can.jumpedOver = true;
-        const awarded = awardJumpOverScore(can, SCORE_VALUES.JUMP_CAN, isPower, player.y + 0.32);
+        const basePts = can.isHighVolt ? SCORE_VALUES.JUMP_HIGH_VOLT_CAN : SCORE_VALUES.JUMP_CAN;
+        const awarded = awardJumpOverScore(can, basePts, isPower, player.y + 0.32);
         if (awarded > 0) sound.playBonus();
       }
     }
@@ -802,7 +845,8 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
         const cx = can.x;
         const cy = can.y;
         const cz = safeFinite(can.z, Z_LAYERS.HAZARD);
-        awardSpawnedEntityScore(can, SCORE_VALUES.SMASH_CAN, isPower, cx, cy + 0.35, 'POWER!', 'yellow', true);
+        const basePts = can.isHighVolt ? SCORE_VALUES.SMASH_HIGH_VOLT_CAN : SCORE_VALUES.SMASH_CAN;
+        awardSpawnedEntityScore(can, basePts, isPower, cx, cy + 0.35, 'POWER!', 'yellow', true);
         removeEntityMesh(can.mesh);
         swapRemoveAt(entities.cans, i);
         sound.playSmash();
@@ -944,11 +988,11 @@ function updateJacks(dt, stageDef, punchBox) {
 }
 
 /* ============================================================================
- * 5. 巡回敵（walker）＆ トゲ敵（spiky）更新（6層 Z 動的回避対応）
+ * 5. 巡回敵（walker）＆ トゲ敵（spiky）更新（2発撃破・ひるみ震え・6層 Z 動的回避対応）
  * ========================================================================== */
 
 /**
- * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転＋動的 Z 回避付き）
+ * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転＋トゲ敵2発撃破＋動的 Z 回避付き）
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -977,33 +1021,38 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
       minPatrolX = Math.max(minPatrolX, stageDef.boss.hurtMinX + 0.45);
     }
 
-    const nextX = en.x + en.dir * en.speed * speedScale * dt;
+    // トゲ敵 1 発目被弾後のひるみタイマー減算（ひるみ中は巡回移動停止）
+    if (en.stunTimer > 0) {
+      en.stunTimer = Math.max(0, safeFinite(en.stunTimer, 0) - dt);
+    } else {
+      const nextX = en.x + en.dir * en.speed * speedScale * dt;
 
-    // 50m 3F / 25m 1F 等の同フロアにあるオイル炉中心から 0.72u 手前で自動反転
-    let hitFurnace = false;
-    if (stageDef.furnaces && stageDef.furnaces.length > 0) {
-      for (let f = 0; f < stageDef.furnaces.length; f++) {
-        const fn = stageDef.furnaces[f];
-        if (fn.floorIdx !== en.floorIdx) continue;
-        if (Math.abs(nextX - fn.x) < 0.72 && (fn.x - en.x) * en.dir >= 0) {
-          hitFurnace = true;
-          break;
+      // 50m 3F / 25m 1F 等の同フロアにあるオイル炉中心から 0.72u 手前で自動反転
+      let hitFurnace = false;
+      if (stageDef.furnaces && stageDef.furnaces.length > 0) {
+        for (let f = 0; f < stageDef.furnaces.length; f++) {
+          const fn = stageDef.furnaces[f];
+          if (fn.floorIdx !== en.floorIdx) continue;
+          if (Math.abs(nextX - fn.x) < 0.72 && (fn.x - en.x) * en.dir >= 0) {
+            hitFurnace = true;
+            break;
+          }
         }
       }
-    }
 
-    // 端・オイル炉手前・100m の抜かれた杭穴手前で反転
-    const hitRivetHole = isPointOverPulledRivetHole(en.floorIdx, nextX + en.dir * 0.28, entities.rivets);
-    if (hitRivetHole || hitFurnace) {
-      en.dir *= -1;
-    } else if (nextX >= maxPatrolX) {
-      en.x = maxPatrolX;
-      en.dir = -1;
-    } else if (nextX <= minPatrolX) {
-      en.x = minPatrolX;
-      en.dir = 1;
-    } else {
-      en.x = nextX;
+      // 端・オイル炉手前・100m の抜かれた杭穴手前で反転
+      const hitRivetHole = isPointOverPulledRivetHole(en.floorIdx, nextX + en.dir * 0.28, entities.rivets);
+      if (hitRivetHole || hitFurnace) {
+        en.dir *= -1;
+      } else if (nextX >= maxPatrolX) {
+        en.x = maxPatrolX;
+        en.dir = -1;
+      } else if (nextX <= minPatrolX) {
+        en.x = minPatrolX;
+        en.dir = 1;
+      } else {
+        en.x = nextX;
+      }
     }
 
     en.y = getFloorY(fl, en.x);
@@ -1022,26 +1071,82 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     en.z = expLerp(safeFinite(en.z, Z_LAYERS.ENEMY), targetEnemyZ, 18, dt);
 
     if (en.mesh) {
-      en.mesh.position.set(en.x, en.y + Math.abs(Math.sin(t * 8.0 + i)) * 0.08, en.z);
+      const jitterX = en.stunTimer > 0 ? Math.sin(t * 72.0 + i) * 0.055 : 0;
+      const bobY = en.stunTimer > 0 ? 0.03 : Math.abs(Math.sin(t * 8.0 + i)) * 0.08;
+      en.mesh.position.set(en.x + jitterX, en.y + bobY, en.z);
       en.mesh.rotation.y = en.dir > 0 ? 0.4 : -0.4;
     }
 
-    // 1) パンチ撃破
+    // 1) パンチ撃破（トゲ敵は通常パンチ 2 発撃破・ハイパー中または残 HP 1 は即 KO）
     if (punchBox.active && intersectsPointBox2D(en.x, en.y + 0.45, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
-      const ex = en.x;
-      const ey = en.y;
-      const ez = safeFinite(en.z, Z_LAYERS.ENEMY);
       const isSpiky = en.type === 'spiky';
-      removeEntityMesh(en.mesh);
-      swapRemoveAt(entities.enemies, i);
-      sound.playSmash();
-      gameState.hitstopTimer = 0.05;
-      gameState.shakeTimer = 0.14;
-      spawnParticles(ex, ey + 0.4, ez, isSpiky ? 0xc084fc : 0x34d399, 18, 6.5);
-      const pts = isSpiky ? SCORE_VALUES.KO_SPIKY : SCORE_VALUES.KO_WALKER;
-      addScore(pts, ex, ey + 0.35, `KO! +${pts}`, 'amber');
-      registerPunchHit(ex, ey + 0.75);
-      continue;
+      const curSeq = stageRuntime.punchSeq;
+      const curHp = safeFinite(en.hp, isSpiky ? 2 : 1);
+
+      if (isSpiky && en.lastHitPunchSeq === curSeq) {
+        // 1 パンチ 1 ヒット保証：同一振り内の多重ヒットを遮断
+      } else if (isSpiky && !isPower && curHp > 1) {
+        // トゲ敵 1 発目：CRACK!＋共有ダメージマテリアル切替＋0.45s ひるみ＋安全 4 刻み押し出し＋背後安全小反動
+        en.hp = curHp - 1;
+        en.lastHitPunchSeq = curSeq;
+        en.stunTimer = 0.45;
+
+        if (en.mesh) {
+          const bodyMesh = en.mesh.getObjectByName('enemy-body');
+          if (bodyMesh) {
+            bodyMesh.material = getSpikyDamagedMaterial();
+          }
+        }
+
+        // 4 刻みの安全押し出し（最大 0.48u：端・ボス境界・オイル炉・杭穴の手前で安全停止）
+        const pushDir = player.facing >= 0 ? 1 : -1;
+        for (let step = 0; step < 4; step++) {
+          const candX = en.x + pushDir * 0.12;
+          if (candX < minPatrolX || candX > maxPatrolX) break;
+          if (isPointOverPulledRivetHole(en.floorIdx, candX + pushDir * 0.28, entities.rivets)) break;
+          let nearFurnace = false;
+          if (stageDef.furnaces && stageDef.furnaces.length > 0) {
+            for (let f = 0; f < stageDef.furnaces.length; f++) {
+              const fn = stageDef.furnaces[f];
+              if (fn.floorIdx === en.floorIdx && Math.abs(candX - fn.x) < 0.72) {
+                nearFurnace = true;
+                break;
+              }
+            }
+          }
+          if (nearFurnace) break;
+          en.x = candX;
+        }
+        en.y = getFloorY(fl, en.x);
+        if (en.mesh) {
+          en.mesh.position.set(en.x, en.y + 0.03, en.z);
+        }
+
+        // プレイヤー側への背後安全小反動（端・杭穴・炉・リフト時はさらに抑制）
+        const recoilDir = player.facing >= 0 ? -1 : 1;
+        player.vx = recoilDir * (isBackProbeUnsafe(stageDef, recoilDir) ? 0.35 : 1.2);
+
+        const ez = safeFinite(en.z, Z_LAYERS.ENEMY);
+        sound.playClang();
+        gameState.hitstopTimer = 0.035;
+        gameState.shakeTimer = 0.09;
+        spawnParticles(en.x, en.y + 0.45, ez, 0xfb7185, 10, 4.8);
+        enqueueFloatText(en.x, en.y + 0.55, 'CRACK!', 'rose');
+      } else {
+        const ex = en.x;
+        const ey = en.y;
+        const ez = safeFinite(en.z, Z_LAYERS.ENEMY);
+        removeEntityMesh(en.mesh);
+        swapRemoveAt(entities.enemies, i);
+        sound.playSmash();
+        gameState.hitstopTimer = 0.05;
+        gameState.shakeTimer = 0.14;
+        spawnParticles(ex, ey + 0.4, ez, isSpiky ? 0xc084fc : 0x34d399, 18, 6.5);
+        const pts = isSpiky ? SCORE_VALUES.KO_SPIKY : SCORE_VALUES.KO_WALKER;
+        addScore(pts, ex, ey + 0.35, `KO! +${pts}`, 'amber');
+        registerPunchHit(ex, ey + 0.75);
+        continue;
+      }
     }
 
     // 2) プレイヤー接触・踏みつけ判定
@@ -1073,6 +1178,8 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
         spawnParticles(ex, ey + 0.3, ez, 0x34d399, 14, 5.5);
         addScore(SCORE_VALUES.STOMP_WALKER, ex, ey + 0.5, `STOMP! +${SCORE_VALUES.STOMP_WALKER}`, 'emerald');
         continue;
+      } else if (en.type === 'spiky' && en.stunTimer > 0.25) {
+        // トゲ敵 1 発目ヒット直後の 0.20s 接触猶予（0.45s → 0.25s）
       } else {
         if (isStomp && en.type === 'spiky' && player.invulnTimer <= 0) {
           sound.playClang();

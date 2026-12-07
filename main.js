@@ -1,8 +1,9 @@
 /**
  * main.js
- * @version v1.8 (initNewRunState Redundant Argument Fix - Phase 9)
+ * @version v1.9 (Initial Sound Button Hint Pulse & Game Over Stage Pass-Through - Phase 11)
  * @changes
- *   - 起動処理 bootApplication() の initNewRunState(false, false) から不要な第 2 引数を削除し initNewRunState(false) へ修正
+ *   - dom_ui.js から triggerSoundHintPulse をインポートし、completeIntroToPlaying() 内で初回 1 回限定の音量ボタン脈動案内を呼び出し
+ *   - handleGameOverAfterglow() から showGameOverModal(gameState.score, gameState.stageIndex, gameState.loop) へ到達ステージおよび周回数を明示渡し
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -82,6 +83,7 @@ import {
   mountDOM,
   bindSafeTap,
   syncSoundButtonUI,
+  triggerSoundHintPulse,
   updateHUD,
   showGameOverModal,
   hideModal,
@@ -185,6 +187,7 @@ function completeIntroToPlaying(wasSkipped = false) {
   lastFrameWallMs = getNowMs();
   updateHUD(true);
   syncCurrentBgm();
+  triggerSoundHintPulse();
 }
 
 /**
@@ -365,7 +368,7 @@ function handleGameOverAfterglow() {
   isGameOverModalShown = true;
   gameState.resultSettleTimer = 0;
 
-  showGameOverModal(gameState.score);
+  showGameOverModal(gameState.score, gameState.stageIndex, gameState.loop);
 }
 
 /* ============================================================================

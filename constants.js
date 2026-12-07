@@ -1,11 +1,10 @@
 /**
  * constants.js
- * @version v1.14 (Punch Cadence Tuning, L2 Jack Trajectory Fix & Late-Loop Power/Barrel Calibration - Phase 1)
+ * @version v1.15 (Stomp Reward Buff, High-Volt Can Scoring/Ratio & 75m Double-Jack Parameters - Phase 1)
  * @changes
- *   - パンチ持続時間 PLAYER_PUNCH_DURATION を 0.24 → 0.20 秒、クールダウン PLAYER_PUNCH_COOLDOWN を 0.34 → 0.32 秒へ調整（連打の引っかかり解消と判定空白 0.12 秒維持の両立）
- *   - LOOP_DIFFICULTY の L2 jackSpeedMul を 1.12 → 1.18 へ調整（75m L2 の右島登り口はしご直撃を解消）
- *   - LOOP_DIFFICULTY（L1〜L5）の powerDuration を 3.6 / 3.5 / 3.4 / 3.3 / 3.2 秒へ調整
- *   - LOOP_DIFFICULTY の L4〜L5 における 25m タル難易度を緩和（L4: barrelSpeedMul 1.32 / barrelLadderDropMul 1.22 / ironRatio 0.40、L5: barrelSpeedMul 1.40 / barrelLadderDropMul 1.25 / ironRatio 0.44）
+ *   - SCORE_VALUES の STOMP_WALKER を 200 → 300（階層3）へ引き上げ、50m 高圧ブルー缶用 JUMP_HIGH_VOLT_CAN（100）・SMASH_HIGH_VOLT_CAN（400）を追加
+ *   - LOOP_DIFFICULTY（L1〜L5）へ高圧ブルー缶出現率 highVoltCanRatio（0.18 / 0.24 / 0.29 / 0.34 / 0.38）を追加
+ *   - LOOP_DIFFICULTY（L1〜L5）の 75m ジャッキ基準間隔 jackInterval を 2.75 / 2.45 / 2.20 / 1.98 / 1.80 へ調整し、2 個連続パターン用 doubleJackChance（0.30 / 0.38 / 0.45 / 0.52 / 0.58）・doubleJackDelay（0.68 / 0.65 / 0.62 / 0.59 / 0.56）を追加
  *
  * Tier 1 基盤モジュール：アプリケーション全体で共有する不変定数・環境判定・安全ユーティリティ
  */
@@ -173,6 +172,7 @@ export const SCORE_VALUES = Object.freeze({
   JUMP_WOOD_BARREL: 100,
   JUMP_IRON_BARREL: 100,
   JUMP_CAN: 100,
+  JUMP_HIGH_VOLT_CAN: 100,
   JUMP_JACK: 100,
   JUMP_FIREBALL: 100,
   SMASH_WOOD_BARREL: 100,
@@ -182,15 +182,16 @@ export const SCORE_VALUES = Object.freeze({
   // 階層2 (+200 / ハイパー時 +400)
   COIN: 200,
   KO_WALKER: 200,
-  STOMP_WALKER: 200,
 
   // 階層3 (+300 / ハイパー時 +600 ※BATTERY取得自体は+300固定)
+  STOMP_WALKER: 300,
   KO_SPIKY: 300,
   RIVET_PULL: 300,
   BATTERY: 300,
 
   // 階層4 (+400 / ハイパー限定のため常に +800)
   SMASH_IRON_BARREL: 400,
+  SMASH_HIGH_VOLT_CAN: 400,
   SMASH_JACK: 400,
   SMASH_FIREBALL: 400,
 
@@ -263,14 +264,17 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.00,
     fireballChaseProb: 0.50,
     conveyorSpeedMul: 1.00,
-    jackInterval: 3.10,
+    jackInterval: 2.75,
     jackSpeedMul: 1.00,
+    doubleJackChance: 0.30,
+    doubleJackDelay: 0.68,
     powerDuration: 3.6,
     bonusCap: 4000,
     bonusIntervalSec: 1.70,
     bossThrowTempo: 1.00,
     enemySpeedMul: 1.00,
-    canIntervalMul: 1.00
+    canIntervalMul: 1.00,
+    highVoltCanRatio: 0.18
   }),
   Object.freeze({
     loop: 2,
@@ -283,14 +287,17 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.12,
     fireballChaseProb: 0.56,
     conveyorSpeedMul: 1.15,
-    jackInterval: 2.70,
+    jackInterval: 2.45,
     jackSpeedMul: 1.18,
+    doubleJackChance: 0.38,
+    doubleJackDelay: 0.65,
     powerDuration: 3.5,
     bonusCap: 4500,
     bonusIntervalSec: 1.55,
     bossThrowTempo: 1.08,
     enemySpeedMul: 1.06,
-    canIntervalMul: 0.94
+    canIntervalMul: 0.94,
+    highVoltCanRatio: 0.24
   }),
   Object.freeze({
     loop: 3,
@@ -303,14 +310,17 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.24,
     fireballChaseProb: 0.62,
     conveyorSpeedMul: 1.28,
-    jackInterval: 2.35,
+    jackInterval: 2.20,
     jackSpeedMul: 1.24,
+    doubleJackChance: 0.45,
+    doubleJackDelay: 0.62,
     powerDuration: 3.4,
     bonusCap: 5000,
     bonusIntervalSec: 1.42,
     bossThrowTempo: 1.16,
     enemySpeedMul: 1.12,
-    canIntervalMul: 0.88
+    canIntervalMul: 0.88,
+    highVoltCanRatio: 0.29
   }),
   Object.freeze({
     loop: 4,
@@ -323,14 +333,17 @@ export const LOOP_DIFFICULTY = Object.freeze([
     fireballSpeedMul: 1.34,
     fireballChaseProb: 0.67,
     conveyorSpeedMul: 1.38,
-    jackInterval: 2.05,
+    jackInterval: 1.98,
     jackSpeedMul: 1.30,
+    doubleJackChance: 0.52,
+    doubleJackDelay: 0.59,
     powerDuration: 3.3,
     bonusCap: 5000,
     bonusIntervalSec: 1.32,
     bossThrowTempo: 1.24,
     enemySpeedMul: 1.18,
-    canIntervalMul: 0.83
+    canIntervalMul: 0.83,
+    highVoltCanRatio: 0.34
   }),
   Object.freeze({
     loop: 5,
@@ -345,12 +358,15 @@ export const LOOP_DIFFICULTY = Object.freeze([
     conveyorSpeedMul: 1.48,
     jackInterval: 1.80,
     jackSpeedMul: 1.36,
+    doubleJackChance: 0.58,
+    doubleJackDelay: 0.56,
     powerDuration: 3.2,
     bonusCap: 5000,
     bonusIntervalSec: 1.22,
     bossThrowTempo: 1.32,
     enemySpeedMul: 1.24,
-    canIntervalMul: 0.78
+    canIntervalMul: 0.78,
+    highVoltCanRatio: 0.38
   })
 ]);
 

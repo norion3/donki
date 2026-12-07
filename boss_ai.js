@@ -1,9 +1,9 @@
 /**
  * boss_ai.js
- * @version v1.3 (6-Layer Z-Lane Continuity for Barrel Throw, Boss Patrol & 100m Collapse - Phase 7)
+ * @version v1.4 (75m Double-Jack 2-Shot Pattern with Anti-Spam Failsafe & Spark Telegraph - Phase 6)
  * @changes
- *   - constants.js から Z_LAYERS をインポートし、25m タル投げの grab（z = -0.03 開始 → 0.24）〜 lift（0.24 → Z_LAYERS.HAZARD 終端＋手前アーク +0.22）〜 throw 放出（Z_LAYERS.HAZARD）の Z 補間を完全連続化
- *   - updateBossPatrol() および updateBossCollapseAnim() のボス Z 座標を Z_LAYERS.BOSS へ統一
+ *   - updateBossJackThrower() へ 75m ダブルジャッキ（2 個連続パターン）を実装（開幕 1 投目単発保証・連続 2 連発禁止・2 発目の同一速度/初速発射［遅延 diff.doubleJackDelay］・2 発目後のリカバリー間隔 Math.max(1.55, baseInterval * 1.18)・1 発目予約時のオレンジ火花 4 粒予兆）
+ *   - ダブルジャッキ用ステート（jackShotCount / jackPendingSecond / jackLastWasDouble）を syncBossSession() で gameState.sessionId 連動リセット
  *
  * Tier 3A ボスAIモジュール：全4ステージの巨大ボス行動・100m大墜落演出管理
  */
@@ -43,6 +43,11 @@ import {
 let bossFallSoundPlayed = false;
 let lastBossSessionId = -1;
 
+/** 75m ダブルジャッキ（2個連続パターン）制御用ステート（sessionId 連動リセット） */
+let jackShotCount = 0;
+let jackPendingSecond = false;
+let jackLastWasDouble = false;
+
 /**
  * gameState.sessionId の変化を検知し、モジュール内部の一時ガードを確実に初期化
  */
@@ -51,6 +56,9 @@ function syncBossSession() {
   if (curSessionId !== lastBossSessionId) {
     lastBossSessionId = curSessionId;
     bossFallSoundPlayed = false;
+    jackShotCount = 0;
+    jackPendingSecond = false;
+    jackLastWasDouble = false;
   }
 }
 
@@ -220,7 +228,7 @@ function updateBossPatrol(dt, stageDef, diff) {
 }
 
 /**
- * 75m：5F 左端からバウンドジャッキを発射するボス行動
+ * 75m：5F 左端からバウンドジャッキを発射するボス行動（ダブルジャッキ 2 連発対応）
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -252,10 +260,33 @@ function updateBossJackThrower(dt, stageDef, diff) {
       });
     }
 
-    stageRuntime.jackSpawnTimer = Math.max(
+    const baseInterval = Math.max(
       0.95,
       diff.jackInterval - gameState.elapsedStageSec * 0.008
     );
+
+    if (jackPendingSecond) {
+      // 2 発目発射完了：次の通常発射まで広めの安全突破窓を確保
+      jackPendingSecond = false;
+      jackLastWasDouble = true;
+      stageRuntime.jackSpawnTimer = Math.max(1.55, baseInterval * 1.18);
+    } else {
+      // 開幕 1 投目は単発保証、直前が 2 連発だった場合も必ず単発を挟む
+      const doubleChance = clamp(safeFinite(diff && diff.doubleJackChance, 0), 0, 1);
+      const canTriggerDouble = jackShotCount >= 1 && !jackLastWasDouble && doubleChance > 0;
+      jackShotCount += 1;
+
+      if (canTriggerDouble && Math.random() < doubleChance) {
+        jackPendingSecond = true;
+        const doubleDelay = clamp(safeFinite(diff && diff.doubleJackDelay, 0.62), 0.50, 0.85);
+        stageRuntime.jackSpawnTimer = doubleDelay;
+        // 2 連発予約のさりげないオレンジ火花予兆
+        spawnParticles(spawner.startX, startY + 0.12, Z_LAYERS.HAZARD, 0xf97316, 4, 4.2);
+      } else {
+        jackLastWasDouble = false;
+        stageRuntime.jackSpawnTimer = baseInterval;
+      }
+    }
   }
 }
 

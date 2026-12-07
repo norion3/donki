@@ -1,8 +1,8 @@
 /**
  * world_state.js
- * @version v1.7 (50m Energy Can Spawn Interval Base Value Fix - Phase 3)
+ * @version v1.8 (Single-Punch Sequence Counter for 2-Hit Spiky Tracking - Phase 3)
  * @changes
- *   - prepareStageState() の 50m エネルギー缶スポーンタイマー canSpawnTimers 初期 interval を基準値 cfg.interval のまま保持するよう修正（entity.js 側の canIntervalMul との二重スケーリングを解消）
+ *   - stageRuntime へ 1 パンチ 1 ヒット判定用の連番カウンタ punchSeq（初期値 0）を追加し、purgeWorldState() および prepareStageState() で確実に 0 リセット
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
  */
@@ -182,6 +182,8 @@ export const stageRuntime = {
   stageCoinsRemaining: 0,
   /** 1 回のパンチ振り内での同時撃破数（DOUBLE HIT! / MULTI HIT! 判定用） */
   punchHitCount: 0,
+  /** 1 パンチ 1 ヒット保証用のパンチ連番カウンタ（2 発撃破敵の同一振り多重ヒット防止用） */
+  punchSeq: 0,
 
   /** ステージ開始直後の初手猶予タイマー（秒：ボス攻撃・スポーナー・タイマー減算を猶予） */
   readyGraceTimer: 0,
@@ -462,6 +464,7 @@ export function purgeWorldState() {
   gameState.afterglowTimer = 0;
   stageRuntime.stageCoinsRemaining = 0;
   stageRuntime.punchHitCount = 0;
+  stageRuntime.punchSeq = 0;
   stageRuntime.readyGraceTimer = 0;
   stageRuntime.rivetTremorTimer = 0;
   clearAllSessionTimers();
@@ -531,6 +534,7 @@ export function prepareStageState(stageIndex, loopNum, targetPhase = 'playing') 
   stageRuntime.spawnedScoreCount = 0;
   stageRuntime.stageCoinsRemaining = Array.isArray(def.coins) ? def.coins.length : 0;
   stageRuntime.punchHitCount = 0;
+  stageRuntime.punchSeq = 0;
   stageRuntime.readyGraceTimer = (targetPhase === 'playing') ? STAGE_READY_GRACE_SEC : 0;
   stageRuntime.rivetTremorTimer = 0;
   stageRuntime.jackSpawnTimer = Math.max(0.8, diff.jackInterval * 0.65);

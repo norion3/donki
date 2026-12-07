@@ -1,11 +1,10 @@
 /**
  * dom_ui.js
- * @version v1.11 (Loop-Synced Hyper Bar, Clear-Bonus Residual Quip Clear, OP Quip Tones & Quick-Reset Removal - Phase 4)
+ * @version v1.12 (Game Over Reached Stage Sub-Label & Initial Sound Button Hint Pulse - Phase 10)
  * @changes
- *   - constants.js から getLoopDifficulty をインポートし、updateHUD() のハイパーゲージ分母を周回別時間 safeFinite(diff && diff.powerDuration, POWER_UP_DURATION) へ同期
- *   - flushFloatTextQueue() にて clearbonus 生成時にも clearResidualAmbientQuips() を実行し、100m クリア時の LOOP CLEAR × 直前 ROAR! 衝突を解消
- *   - 初回オープニング台詞用トーン opquippinkl / opquippinkr / opquiprosel / opquiproser（is-quip is-op-quip・cleanupMs 1620ms・ボス側 follow:'boss'）を追加
- *   - リスタートボタン撤去に伴い SVG_RESTART・#btn-quick-reset DOM・uiRefs.btnQuickReset・updateResetButtonVisibility()・setResetConfirmUI()・hudCache 関連項目を完全削除
+ *   - mountDOM() の .modal-score-box 内へ <span id="modal-stage-val" class="modal-stage-sub">STAGE 1-1</span> を追加し、uiRefs.modalStageVal へキャッシュ
+ *   - showGameOverModal(score, stageIndex, loopNum) にて到達ステージ（STAGE X-Y）を反映
+ *   - syncSoundButtonUI(enabled) へ音量 ON 時の is-hint-pulse 即解除を追加し、初回 1 回限定で 4.2 秒間脈動案内する triggerSoundHintPulse() を追加・エクスポート
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -146,6 +145,7 @@ export const uiRefs = {
   modalCard: null,
   modalBadge: null,
   modalScoreVal: null,
+  modalStageVal: null,
   btnStart: null,
   btnDebug: null,
   debugPanel: null,
@@ -176,13 +176,15 @@ const jogDotCache = {
   right: false
 };
 
-/** モーダル開閉競合防止・オプティカルセンター rAF デバウンス・デバッグパネル状態 */
+/** モーダル開閉競合防止・オプティカルセンター rAF デバウンス・音量脈動案内・デバッグパネル状態 */
 let isModalOpen = false;
 let modalHideTimerId = null;
 let modalCenterRafId = null;
 let bannerHideTimerId = null;
 let stagePulseTimerId = null;
 let stagePulseRafId = null;
+let soundHintTimerId = null;
+let hasTriggeredSoundHint = false;
 let isMounted = false;
 let debugPanelOpen = false;
 
@@ -378,6 +380,7 @@ export function mountDOM() {
         '<div class="modal-score-box">' +
           '<span class="modal-score-label">SCORE</span>' +
           '<span id="modal-score-val">0</span>' +
+          '<span id="modal-stage-val" class="modal-stage-sub">STAGE 1-1</span>' +
         '</div>' +
         '<div id="btn-start" role="button" tabindex="0">もう一度プレイ</div>' +
       '</div>' +
@@ -420,6 +423,7 @@ export function mountDOM() {
   uiRefs.modalCard = appRoot.querySelector('#modal-card');
   uiRefs.modalBadge = appRoot.querySelector('#modal-badge');
   uiRefs.modalScoreVal = appRoot.querySelector('#modal-score-val');
+  uiRefs.modalStageVal = appRoot.querySelector('#modal-stage-val');
   uiRefs.btnStart = appRoot.querySelector('#btn-start');
 
   if (ENABLE_DEBUG_TOOLS) {
@@ -609,16 +613,46 @@ export function bindSafeTap(el, onTap, options = {}) {
  * ========================================================================== */
 
 /**
- * 下段中央の音量ボタン（自前カスタムSVG）の ON/OFF 表示を同期
+ * 下段中央の音量ボタン（自前カスタムSVG）の ON/OFF 表示を同期（ON 時は脈動案内を即解除）
  * @param {boolean} enabled
  */
 export function syncSoundButtonUI(enabled) {
   const isOn = Boolean(enabled);
-  if (!uiRefs.btnSound || hudCache.soundOn === isOn) return;
+  if (!uiRefs.btnSound) return;
+  if (isOn) {
+    if (soundHintTimerId !== null) {
+      window.clearTimeout(soundHintTimerId);
+      soundHintTimerId = null;
+    }
+    uiRefs.btnSound.classList.remove('is-hint-pulse');
+  }
+  if (hudCache.soundOn === isOn) return;
   hudCache.soundOn = isOn;
   uiRefs.btnSound.innerHTML = isOn ? SVG_SOUND_ON : SVG_SOUND_OFF;
   uiRefs.btnSound.classList.toggle('is-on', isOn);
   uiRefs.btnSound.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+}
+
+/**
+ * 音量ボタンが OFF の初回 1 回限定で、4.2 秒間だけ淡い脈動案内を実行（ON 切替で即解除）
+ */
+export function triggerSoundHintPulse() {
+  if (hasTriggeredSoundHint) return;
+  hasTriggeredSoundHint = true;
+  if (!uiRefs.btnSound || isSoundEnabled()) return;
+
+  if (soundHintTimerId !== null) {
+    window.clearTimeout(soundHintTimerId);
+    soundHintTimerId = null;
+  }
+
+  uiRefs.btnSound.classList.add('is-hint-pulse');
+  soundHintTimerId = window.setTimeout(() => {
+    soundHintTimerId = null;
+    if (uiRefs.btnSound) {
+      uiRefs.btnSound.classList.remove('is-hint-pulse');
+    }
+  }, 4200);
 }
 
 /**
@@ -798,10 +832,16 @@ export function scheduleModalCentering() {
 }
 
 /**
- * ゲームオーバー時のシンプル得点リザルトモーダルを表示（GAME OVER＋SCORE＋リトライのみ）
+ * ゲームオーバー時のシンプル得点リザルトモーダルを表示（GAME OVER＋SCORE＋到達ステージ＋リトライ）
  * @param {number} [score] 表示するスコア（省略時は現在の gameState.score）
+ * @param {number} [stageIndex] 到達ステージインデックス 0..3（省略時は現在の gameState.stageIndex）
+ * @param {number} [loopNum] 到達周回数 1..N（省略時は現在の gameState.loop）
  */
-export function showGameOverModal(score = gameState.score) {
+export function showGameOverModal(
+  score = gameState.score,
+  stageIndex = gameState.stageIndex,
+  loopNum = gameState.loop
+) {
   if (!uiRefs.overlayModal) return;
 
   if (modalHideTimerId !== null) {
@@ -817,6 +857,11 @@ export function showGameOverModal(score = gameState.score) {
   }
   if (uiRefs.modalScoreVal) {
     uiRefs.modalScoreVal.textContent = formatScore(score, false);
+  }
+  if (uiRefs.modalStageVal) {
+    const safeLoop = Math.max(1, Math.floor(safeFinite(loopNum, 1)));
+    const safeStageNum = clamp(Math.floor(safeFinite(stageIndex, 0)), 0, Math.max(0, STAGE_META.length - 1)) + 1;
+    uiRefs.modalStageVal.textContent = `STAGE ${safeLoop}-${safeStageNum}`;
   }
   if (uiRefs.btnStart) {
     uiRefs.btnStart.textContent = 'もう一度プレイ';

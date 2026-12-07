@@ -1,10 +1,9 @@
 /**
  * stages.js
- * @version v1.8 (Stage Coin/Ladder Overlap Fixes, 75m Spawn/Battery Repositioning & 100m Battery/Coin Calibration - Phase 2)
+ * @version v1.9 (Stage 1 & Stage 4 Enemy Type Distribution Tuning - Phase 2)
  * @changes
- *   - 50m（STAGE_50M）の 2F コインを x: 0.0 → -1.10 へ移動（はしご重複を解消）
- *   - 75m（STAGE_75M）の開始位置 playerSpawn.x を -4.15 → -4.65、左島はしごを -4.2 → -4.05、左島 1F 木箱を -3.40 → -3.35 へ調整し、電池を左島 2F（floorIdx: 1, x: -3.40）から右島 3（floorIdx: 7, x: 3.75）へ移設
- *   - 100m（STAGE_100M）の 2F コインを x: -3.75 → -0.55、3F コインを x: ±1.2 → ±0.60 へ移動し、5F 電池（floorIdx: 4, x: 1.65）を 4F（floorIdx: 3, x: 0.65）へ移設
+ *   - 25m（STAGE_25M）の 4F 敵（floorIdx: 3, x: -1.4）を spiky（speed: 1.40）から walker（speed: 1.50）へ変更し、1 面は 5F でトゲ敵が初登場する構成へ調整
+ *   - 100m（STAGE_100M）の 2F 右へトゲ敵 { floorIdx: 1, x: 2.95, type: 'spiky', speed: 1.25, dir: -1 } を追加し、最終決戦面の 2F 攻略＆杭穴隔離の戦略性を強化
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -252,7 +251,7 @@ const STAGE_25M = finalizeStageDef({
   enemies: [
     { floorIdx: 0, x:  1.8, type: 'walker', speed: 1.45, dir: -1 },
     { floorIdx: 2, x:  0.4, type: 'walker', speed: 1.60, dir:  1 },
-    { floorIdx: 3, x: -1.4, type: 'spiky',  speed: 1.40, dir: -1 },
+    { floorIdx: 3, x: -1.4, type: 'walker', speed: 1.50, dir: -1 },
     { floorIdx: 4, x:  1.2, type: 'spiky',  speed: 1.55, dir:  1 }
   ],
   crates: [
@@ -589,8 +588,9 @@ const STAGE_100M = finalizeStageDef({
   barrelStack: [],
   heroine: { floorIdx: 5, x: 0.0, goalRadius: 1.0, clearPlayerX: -0.60, clearFriendX: 0.55 },
   enemies: [
-    { floorIdx: 0, x: 2.2, type: 'walker', speed: 1.50, dir: -1 },
-    { floorIdx: 2, x: 0.0, type: 'spiky',  speed: 1.35, dir:  1 }
+    { floorIdx: 0, x: 2.2,  type: 'walker', speed: 1.50, dir: -1 },
+    { floorIdx: 1, x: 2.95, type: 'spiky',  speed: 1.25, dir: -1 },
+    { floorIdx: 2, x: 0.0,  type: 'spiky',  speed: 1.35, dir:  1 }
   ],
   crates: [
     { floorIdx: 1, x: 3.75, hasBattery: false },

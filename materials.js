@@ -1,12 +1,9 @@
 /**
  * materials.js
- * @version v1.4 (Slim Depth Meshes for 6-Layer Z-Lanes & Floating Battery Floor Guide Ring - Phase 3)
+ * @version v1.5 (Spiky Damaged Shared Material & 50m High-Volt Blue Energy Can Mesh - Phase 4)
  * @changes
- *   - createBarrelMesh() のタル長さを 0.66 → 0.44（タガ z = ±0.12・回転マーク奥行 0.46）へスマート化
- *   - createEnemyMesh() の巡回敵・トゲ敵の奥行を 0.65 倍へ調整し、目を表面密着配置（z = 0.215 / 0.252）・前後トゲ z = ±0.13・足奥行 0.18 へ最適化（Y 回転 ±0.4 込み実占有 [-0.29, +0.33]・正面見た目不変）
- *   - createEnergyCanMesh() の缶半径を 0.28 → 0.25（リム 0.27・チャージバンド 0.265）へ微スリム化
- *   - createCrateMesh() の木箱奥行を 0.76 → 0.40（補強枠 0.44・発光コア z = 0.21）へスマート化
- *   - createPickupMesh(kind, isFloating) にて空中ハイパー電池（isFloating = true）時の床面ガイドリング（name = 'battery-guide-ring'）を追加
+ *   - トゲ敵（spiky）の 1 発目被弾時共有マテリアル getSpikyDamagedMaterial()（キャッシュキー 'enemy_spiky_body_cracked'）を追加・エクスポートし、createEnemyMesh(type = 'walker', damaged = false) の本体メッシュへ name = 'enemy-body' を付与（spiky かつ damaged === true 時は共有ダメージマテリアルを適用）
+ *   - createEnergyCanMesh(isHighVolt = false) へ 50m 高圧ブルー缶（青メタリック本体＋ライトシアンリム＋シアン白発光バンド・既存スリム寸法 0.25 / 0.27 / 0.265 維持）を追加
  *
  * Tier 2 機構モジュール：Three.js 単一エントリ・GPUリソース共有キャッシュ・全3Dメッシュ生成工場
  */
@@ -235,21 +232,39 @@ export function createBarrelMesh(isIron = false) {
 }
 
 /**
+ * トゲ敵（spiky）1発目被弾時の共有ダメージマテリアルを取得（通常共有マテリアル非汚染）
+ * @returns {THREE.MeshStandardMaterial}
+ */
+export function getSpikyDamagedMaterial() {
+  return getSharedStandardMat('enemy_spiky_body_cracked', {
+    color: 0xfb7185,
+    emissive: 0xe11d48,
+    emissiveIntensity: 0.55,
+    roughness: 0.30,
+    metalness: 0.30
+  });
+}
+
+/**
  * 2) 巡回敵（walker）／ トゲ敵（spiky）メッシュ生成
  * 正面シルエットを維持したまま Z 奥行を 0.65 倍＆目の表面密着配置へ最適化（Y 回転 ±0.4 込み実占有 [-0.29, +0.33]）
  * @param {'walker'|'spiky'} type
+ * @param {boolean} [damaged=false] トゲ敵の1発目被弾済み状態か
  * @returns {THREE.Group}
  */
-export function createEnemyMesh(type = 'walker') {
+export function createEnemyMesh(type = 'walker', damaged = false) {
   const group = new THREE.Group();
   const isSpiky = type === 'spiky';
 
   const bodyGeo = getSharedGeometry('enemy_body_sphere', () => new THREE.SphereGeometry(0.4, 14, 12));
   const bodyMat = isSpiky
-    ? getSharedStandardMat('enemy_spiky_body', { color: 0x9333ea, roughness: 0.35, metalness: 0.25 })
+    ? (damaged
+        ? getSpikyDamagedMaterial()
+        : getSharedStandardMat('enemy_spiky_body', { color: 0x9333ea, roughness: 0.35, metalness: 0.25 }))
     : getSharedStandardMat('enemy_walker_body', { color: 0x10b981, roughness: 0.35, metalness: 0.25 });
 
   const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.name = 'enemy-body';
   body.position.y = 0.42;
   body.scale.set(1, 1, 0.65);
   body.castShadow = true;
@@ -437,20 +452,29 @@ export function createFireballMesh() {
 }
 
 /**
- * 4) エネルギー缶メッシュ生成（50m コンベア工場用・半径 0.25 / リム 0.27 / バンド 0.265）
+ * 4) エネルギー缶 ／ 高圧ブルー缶 メッシュ生成（50m コンベア工場用・半径 0.25 / リム 0.27 / バンド 0.265）
+ * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧ブルー缶を生成
  * @returns {THREE.Group}
  */
-export function createEnergyCanMesh() {
+export function createEnergyCanMesh(isHighVolt = false) {
   const group = new THREE.Group();
 
   const bodyGeo = getSharedCylinderGeo(0.25, 0.25, 0.64, 14);
-  const bodyMat = getSharedStandardMat('energy_can_body', {
-    color: 0xea580c,
-    emissive: 0x9a3412,
-    emissiveIntensity: 0.35,
-    metalness: 0.55,
-    roughness: 0.32
-  });
+  const bodyMat = isHighVolt
+    ? getSharedStandardMat('energy_can_hv_body', {
+        color: 0x0284c7,
+        emissive: 0x0369a1,
+        emissiveIntensity: 0.52,
+        metalness: 0.85,
+        roughness: 0.22
+      })
+    : getSharedStandardMat('energy_can_body', {
+        color: 0xea580c,
+        emissive: 0x9a3412,
+        emissiveIntensity: 0.35,
+        metalness: 0.55,
+        roughness: 0.32
+      });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.position.y = 0.34;
   body.castShadow = true;
@@ -458,7 +482,9 @@ export function createEnergyCanMesh() {
 
   // 上下メタリックリム
   const rimGeo = getSharedCylinderGeo(0.27, 0.27, 0.06, 14);
-  const rimMat = getSharedStandardMat('energy_can_rim', { color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
+  const rimMat = isHighVolt
+    ? getSharedStandardMat('energy_can_hv_rim', { color: 0x7dd3fc, metalness: 0.88, roughness: 0.20 })
+    : getSharedStandardMat('energy_can_rim', { color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
   const rimTop = new THREE.Mesh(rimGeo, rimMat);
   rimTop.position.y = 0.64;
   group.add(rimTop);
@@ -469,12 +495,19 @@ export function createEnergyCanMesh() {
 
   // 中央の発光チャージバンド
   const bandGeo = getSharedCylinderGeo(0.265, 0.265, 0.14, 14);
-  const bandMat = getSharedStandardMat('energy_can_band', {
-    color: 0xfef08a,
-    emissive: 0xfacc15,
-    emissiveIntensity: 0.75,
-    roughness: 0.2
-  });
+  const bandMat = isHighVolt
+    ? getSharedStandardMat('energy_can_hv_band', {
+        color: 0xe0f2fe,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.90,
+        roughness: 0.16
+      })
+    : getSharedStandardMat('energy_can_band', {
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 0.75,
+        roughness: 0.2
+      });
   const band = new THREE.Mesh(bandGeo, bandMat);
   band.position.y = 0.34;
   group.add(band);

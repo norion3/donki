@@ -1,10 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.16 (Punch Responsiveness/Air Recovery, Knockback Chain-Damage Prevention & Audio Delay Separation - Phase 7)
+ * @version v1.17 (Single-Punch Sequence Increment for 2-Hit Spiky Tracking - Phase 7)
  * @changes
- *   - パンチ先行入力バッファ PLAYER_PUNCH_BUFFER_TIME を 0.10 → 0.14 秒へ拡張し、発火直前の即時 facing 同期・はしご中の先行入力許可（登り切り／降り切り／横離脱／吸着時のみ破棄しジャンプ脱出時は全押し順維持）・空中ブースト抑制（地上 +1.8 / 空中 +0.6）・Punch timeScale 1.95 化・空中パンチ終了後の Idle 滑らか復帰（fade: 0.14）を実装
- *   - 接触ノックバック中フラグ isKnockbackFalling を導入し、通常接触ノックバック時に player.coyoteTimer = 0 と併せて設定（全 9 経路で確実解除・75m ノックバック奈落時は追加ダメージ無しで安全復帰＋最低 0.65 秒無敵保証）することで 1 被弾→連続 2 ダメージを根絶
- *   - finalizeGameOver() の sound.playGameOver(0.24) および triggerRivetCollapseClear() の sound.playClear(true, 0.16) へ遅延再生を適用し 0ms 音被りを解消
+ *   - パンチ発火時に stageRuntime.punchSeq += 1 をインクリメント（stageRuntime.punchHitCount = 0 の直後）し、2 発撃破敵に対する 1 パンチ 1 ヒット判定を保証
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -857,7 +855,7 @@ export function updatePlayer(dt) {
     punchBufferTimer = PLAYER_PUNCH_BUFFER_TIME;
   }
 
-  // パンチ発火（振り向き即時 facing 同期・ジェスチャー即キャンセル・同時撃破カウンタ初期化・空中ブースト抑制）
+  // パンチ発火（振り向き即時 facing 同期・ジェスチャー即キャンセル・同時撃破カウンタ初期化・パンチ連番更新・空中ブースト抑制）
   if (punchBufferTimer > 0 && player.punchCooldown <= 0 && !player.onLadder) {
     punchBufferTimer = 0;
     if (absMx > 0.10) {
@@ -865,6 +863,7 @@ export function updatePlayer(dt) {
     }
     clearDownGesture(true);
     stageRuntime.punchHitCount = 0;
+    stageRuntime.punchSeq += 1;
     player.punchTimer = PLAYER_PUNCH_DURATION;
     player.punchCooldown = PLAYER_PUNCH_COOLDOWN;
     sound.playPunch();

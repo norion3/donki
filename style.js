@@ -1,9 +1,9 @@
 /**
  * style.js
- * @version v1.11 (Right-Thumb Ergonomic Shift for Jump/Punch Buttons & Debug Button Slimming - Phase 5)
+ * @version v1.12 (Game Over Stage Sub-Label & Initial Sound Button Hint Pulse - Phase 9)
  * @changes
- *   - 右手の親指位置に合わせ、ジャンプ＆パンチボタンを全サイズ帯で左へシフト（標準 20/97px・SE 18/92px・Pro Max 24/106px・低高 14/80px）し、あわせて #right-controls の幅を拡張
- *   - #btn-debug を width: 52px・横 Hit Slop ±1px（right/left: -1px）へスリム化し、全画面幅（375px〜Pro Max・最狭境界 381px 含む）でパンチ／音量／ジョグとの完全絶縁を確保
+ *   - GAME OVER カード内 SCORE 下の到達ステージ 1 行表示用スタイル .modal-stage-sub を追加
+ *   - 音量ボタンの初回さりげない脈動案内用 #btn-sound.is-hint-pulse および @keyframes rtdkSoundHintPulse（1.35s × 3 回・淡いシアン呼吸脈動）を追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -957,6 +957,23 @@ html, body {
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.28), 0 3px 10px rgba(0, 0, 0, 0.40);
 }
 
+#btn-sound.is-hint-pulse {
+  animation: rtdkSoundHintPulse 1.35s ease-in-out 3;
+}
+
+@keyframes rtdkSoundHintPulse {
+  0%, 100% {
+    border-color: rgba(148, 163, 184, 0.34);
+    color: #94a3b8;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.40);
+  }
+  50% {
+    border-color: rgba(56, 189, 248, 0.82);
+    color: #7dd3fc;
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.52), 0 3px 10px rgba(0, 0, 0, 0.40);
+  }
+}
+
 .util-btn-svg {
   width: 17px;
   height: 17px;
@@ -1042,6 +1059,17 @@ html, body {
   color: #fbbf24;
   line-height: 1.08;
   letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.modal-stage-sub {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.10em;
+  color: #cbd5e1;
+  margin-top: 2px;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
 }

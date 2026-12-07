@@ -1,8 +1,11 @@
 /**
  * world.js
- * @version v1.9 (Heroine Transform Preservation During Clear/Collapse WebGL Context Restore - Phase 6)
+ * @version v1.10 (Loop Background Tint, Spiky 2-Hit Initial State, High-Volt Blue Can Spawner & Context Restore Sync - Phase 5)
  * @changes
- *   - rebuildStageAfterContextRestore() にて gameState.phase が 'stage_clear' または 'rivet_collapse' 中はヒロインの初期位置リセットをスキップし、拉致中・合流演出中の位置跳ねを防止
+ *   - buildStageWorld() へ周回別ダークティントヘルパー resolveLoopTintedHex()（L1 完全不変・L2〜L5 さりげない背景＆霧＆ビルシルエット色調変化・キャッシュキー bg_building_flat_${stageIdx}_L${tierIdx} 分離）を追加
+ *   - spawnEnemyEntity() へ hp（spiky: 2 / walker: 1）・stunTimer: 0・lastHitPunchSeq: -1 を付与
+ *   - spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef, isHighVolt = false) へ isHighVolt 保持および createEnergyCanMesh(highVolt) メッシュ分岐を追加
+ *   - rebuildStageAfterContextRestore() にてダメージ済み spiky（en.hp <= 1）および高圧ブルー缶（can.isHighVolt）の 3D メッシュ状態を完全復元
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -113,6 +116,49 @@ const _instDummy = new THREE.Object3D();
 /** シャドウマップ（1024x1024・範囲 20x22）の1テクセル刻み幅（影泳ぎ防止） */
 const SHADOW_TEXEL_X = 20 / 1024;
 const SHADOW_TEXEL_Y = 22 / 1024;
+
+/** 周回別背景・霧・ビルシルエット用ダークティント（L1完全不変・L2〜L5さりげない色調変化） */
+const LOOP_BG_TINTS = Object.freeze([
+  null,
+  Object.freeze({ target: 0x2a1420, mix: 0.24 }), // L2: 夕焼け寄りダーク
+  Object.freeze({ target: 0x1e1136, mix: 0.28 }), // L3: 深紫ネオン寄りダーク
+  Object.freeze({ target: 0x2d0f1d, mix: 0.30 }), // L4: 紅深ダーク
+  Object.freeze({ target: 0x241c0d, mix: 0.32 })  // L5+: 深金ナイトダーク
+]);
+
+/**
+ * 周回数からティント段階インデックス（0:L1 〜 4:L5+）を算出
+ * @param {number} loopNum
+ * @returns {number}
+ */
+function getLoopTierIdx(loopNum) {
+  return clamp(Math.floor(safeFinite(loopNum, 1)) - 1, 0, LOOP_BG_TINTS.length - 1);
+}
+
+/**
+ * 基準背景色へ周回別の控えめなダークティントを純粋整数演算で適用（L1 は完全不変）
+ * @param {number} baseHex
+ * @param {number} loopNum
+ * @returns {number}
+ */
+function resolveLoopTintedHex(baseHex, loopNum) {
+  const tierIdx = getLoopTierIdx(loopNum);
+  const tint = LOOP_BG_TINTS[tierIdx];
+  if (!tint) return baseHex;
+
+  const br = (baseHex >> 16) & 0xff;
+  const bg = (baseHex >> 8) & 0xff;
+  const bb = baseHex & 0xff;
+  const tr = (tint.target >> 16) & 0xff;
+  const tg = (tint.target >> 8) & 0xff;
+  const tb = tint.target & 0xff;
+  const m = tint.mix;
+
+  const r = clamp(Math.round(br + (tr - br) * m), 0, 255);
+  const g = clamp(Math.round(bg + (tg - bg) * m), 0, 255);
+  const b = clamp(Math.round(bb + (tb - bb) * m), 0, 255);
+  return (r << 16) | (g << 8) | b;
+}
 
 /* ============================================================================
  * 2. O(1) パーティクルメッシュプール（GCスパイク根絶・第5章 5.1 準拠）
@@ -1160,8 +1206,10 @@ export function buildStageWorld(stageDef) {
 
   clearStageWorld();
 
-  // ステージ別テーマ背景色＆霧色同期
-  const bgColor = stageDef.themeBg || 0x0f172a;
+  // ステージ別テーマ背景色＆霧色同期（L1完全不変・L2〜L5さりげないダークティント適用）
+  const loopNum = safeFinite(gameState.loop, 1);
+  const tierIdx = getLoopTierIdx(loopNum);
+  const bgColor = resolveLoopTintedHex(stageDef.themeBg || 0x0f172a, loopNum);
   world3D.scene.background.setHex(bgColor);
   if (world3D.scene.fog) {
     world3D.scene.fog.color.setHex(bgColor);
@@ -1369,11 +1417,11 @@ export function buildStageWorld(stageDef) {
     world3D.goalRingMesh = ring;
   }
 
-  // 9) 背景の奥行き夜景ビルシルエット（ステージ別同系ダークフラットシルエット・IBL反射ムラ遮断）
+  // 9) 背景の奥行き夜景ビルシルエット（ステージ別＆周回別ダークフラットシルエット・キャッシュ分離）
   const bgSilhouetteColors = [0x162036, 0x12243a, 0x112d2b, 0x291b11];
   const stageIdx = Number.isFinite(stageDef.index) ? clamp(Math.floor(stageDef.index), 0, 3) : 0;
-  const bgSilhouetteColor = bgSilhouetteColors[stageIdx] || 0x162036;
-  const bgMat = getSharedBasicMat(`bg_building_flat_${stageIdx}`, {
+  const bgSilhouetteColor = resolveLoopTintedHex(bgSilhouetteColors[stageIdx] || 0x162036, loopNum);
+  const bgMat = getSharedBasicMat(`bg_building_flat_${stageIdx}_L${tierIdx}`, {
     color: bgSilhouetteColor,
     fog: false
   });
@@ -1469,7 +1517,8 @@ export function rebuildStageAfterContextRestore() {
       if (en) en.mesh = null;
       continue;
     }
-    const mesh = createEnemyMesh(en.type);
+    const isDamagedSpiky = en.type === 'spiky' && safeFinite(en.hp, 2) <= 1;
+    const mesh = createEnemyMesh(en.type, isDamagedSpiky);
     mesh.position.set(en.x, en.y, safeFinite(en.z, Z_LAYERS.ENEMY));
     mesh.rotation.y = en.dir > 0 ? 0.4 : -0.4;
     world3D.entityGroup.add(mesh);
@@ -1499,7 +1548,7 @@ export function rebuildStageAfterContextRestore() {
       if (can) can.mesh = null;
       continue;
     }
-    const mesh = createEnergyCanMesh();
+    const mesh = createEnergyCanMesh(Boolean(can.isHighVolt));
     mesh.position.set(can.x, can.y, safeFinite(can.z, Z_LAYERS.HAZARD));
     world3D.entityGroup.add(mesh);
     can.mesh = mesh;
@@ -1661,6 +1710,9 @@ export function spawnEnemyEntity(cfg, stageDef) {
     y,
     z,
     type: cfg.type,
+    hp: cfg.type === 'spiky' ? 2 : 1,
+    stunTimer: 0,
+    lastHitPunchSeq: -1,
     speed: cfg.speed,
     dir: cfg.dir,
     alive: true,
@@ -1702,14 +1754,21 @@ export function spawnFireballEntity(floorIdx, x, stageDef, speedMul = 1.0) {
 }
 
 /**
- * 50m エネルギー缶を生成して entities.cans へ追加
+ * 50m エネルギー缶／高圧ブルー缶を生成して entities.cans へ追加
+ * @param {number} floorIdx
+ * @param {number} x
+ * @param {number} dir
+ * @param {number} speed
+ * @param {object} stageDef
+ * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧ブルー缶を生成
  */
-export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef) {
+export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef, isHighVolt = false) {
   if (!world3D.entityGroup || !stageDef) return null;
   const fl = stageDef.floors[floorIdx] || stageDef.floors[0];
   const y = getFloorY(fl, x);
   const z = Z_LAYERS.HAZARD;
-  const mesh = createEnergyCanMesh();
+  const highVolt = Boolean(isHighVolt);
+  const mesh = createEnergyCanMesh(highVolt);
   mesh.position.set(x, y, z);
   world3D.entityGroup.add(mesh);
 
@@ -1721,6 +1780,7 @@ export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef) {
     vy: 0,
     dir: dir >= 0 ? 1 : -1,
     speed: safeFinite(speed, 2.0),
+    isHighVolt: highVolt,
     falling: false,
     jumpedOver: false,
     alive: true,
