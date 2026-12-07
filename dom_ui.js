@@ -1,10 +1,9 @@
 /**
  * dom_ui.js
- * @version v1.12 (Game Over Reached Stage Sub-Label & Initial Sound Button Hint Pulse - Phase 10)
+ * @version v1.13 (Clear Zoom Vertical Separation & Dynamic-Width 4-Tier Score Stacking - Phase 5)
  * @changes
- *   - mountDOM() の .modal-score-box 内へ <span id="modal-stage-val" class="modal-stage-sub">STAGE 1-1</span> を追加し、uiRefs.modalStageVal へキャッシュ
- *   - showGameOverModal(score, stageIndex, loopNum) にて到達ステージ（STAGE X-Y）を反映
- *   - syncSoundButtonUI(enabled) へ音量 ON 時の is-hint-pulse 即解除を追加し、初回 1 回限定で 4.2 秒間脈動案内する triggerSoundHintPulse() を追加・エクスポート
+ *   - クリア演出系の滞在型ノードへ clearTier（0: clearheart/clearhearthold / 1: goalpink / 2: clearbonus / 3: nodmgbonus）を付与し、enforceClearFloatSeparation() によりズーム途中も含め毎フレーム最小縦間隔（対ハート 30px・テキスト間 25px・上端 minY 保護時 23px 展開）を保証
+ *   - 非追従スコアの自動スタッキングを SCORE_STACK_MAX_LEVEL = 4・SCORE_STACK_DY_PX / STEP_PX = 24 へ拡張し、計測済み実測幅 w を履歴保持して横衝突判定を Math.max(SCORE_STACK_DX_PX, (safeW + r.w) * 0.48) へ動的化（追加同期リフロー 0 回）
  *
  * Tier 4 UIモジュール：DOM構築・カスタムSVG描画・HUD差分更新・モーダル＆レイアウト自動調節
  */
@@ -216,16 +215,21 @@ const recentScoreFloats = [];
 /** 25m / 50m / 75m クリア時の待機中ハート参照（brokenheart 到着時にその場差し替え） */
 let activeHoldHeartEntry = null;
 
-/** ゼロアロケーション投影用ワークバッファ ＆ フローティング配置定数 */
+/** ゼロアロケーション投影・クリア縦分離用ワークバッファ ＆ フローティング配置定数 */
 const _floatProjOut = { x: 0, y: 0, visible: false };
+const _clearTierSlots = [null, null, null, null];
+const _clearTierYs = [0, 0, 0, 0];
 const MAX_ACTIVE_FLOAT_NODES = 20;
 const FLOAT_SCREEN_PAD_X = 10;
 const FLOAT_MAX_SCALE_GUARD = 1.16;
+const CLEAR_HEART_MIN_GAP_PX = 30;
+const CLEAR_TEXT_MIN_GAP_PX = 25;
+const CLEAR_COMPACT_GAP_PX = 23;
 const SCORE_STACK_WINDOW_MS = 650;
 const SCORE_STACK_DX_PX = 52;
-const SCORE_STACK_DY_PX = 22;
-const SCORE_STACK_STEP_PX = 22;
-const SCORE_STACK_MAX_LEVEL = 2;
+const SCORE_STACK_DY_PX = 24;
+const SCORE_STACK_STEP_PX = 24;
+const SCORE_STACK_MAX_LEVEL = 4;
 
 /** 100m クリア専用・控えめ 2 行ループ別お祝い定義テーブル（Loop 1〜5・Loop 6 以降は動的生成） */
 const LOOP_CELEBRATE_PRESETS = Object.freeze([
@@ -1175,6 +1179,94 @@ function applyClampedFloatPosition(target, rawX, rawY, visible) {
 }
 
 /**
+ * クリア演出系の滞在型ノード（clearTier 0: heart / 1: goalpink / 2: clearbonus / 3: nodmgbonus）に対し、
+ * カメラズーム途中でも毎フレーム最小縦間隔（対ハート 30px・テキスト間 25px・上端 minY 保護時 23px 展開）を保証する
+ * ※最大 4 スロットのみの O(1) 走査・ゼロアロケーション
+ */
+function enforceClearFloatSeparation() {
+  _clearTierSlots[0] = null;
+  _clearTierSlots[1] = null;
+  _clearTierSlots[2] = null;
+  _clearTierSlots[3] = null;
+
+  let activeCount = 0;
+  for (let i = 0; i < activeTrackedFloats.length; i++) {
+    const entry = activeTrackedFloats[i];
+    if (!entry || entry.removed || entry.lastVisible === false) continue;
+    const tier = entry.clearTier;
+    if (tier >= 0 && tier <= 3 && Number.isFinite(entry.lastTopPx)) {
+      if (_clearTierSlots[tier] === null) activeCount += 1;
+      _clearTierSlots[tier] = entry;
+      _clearTierYs[tier] = entry.lastTopPx;
+    }
+  }
+
+  if (activeCount < 2) {
+    _clearTierSlots[0] = null;
+    _clearTierSlots[1] = null;
+    _clearTierSlots[2] = null;
+    _clearTierSlots[3] = null;
+    return;
+  }
+
+  // 1) 下から上へ最小縦間隔を保証（対ハート 30px / テキスト間 25px）
+  let anchorY = NaN;
+  let anchorIsHeart = false;
+  for (let t = 0; t <= 3; t++) {
+    const slot = _clearTierSlots[t];
+    if (!slot) continue;
+    let y = _clearTierYs[t];
+    if (Number.isFinite(anchorY)) {
+      const gap = anchorIsHeart ? CLEAR_HEART_MIN_GAP_PX : CLEAR_TEXT_MIN_GAP_PX;
+      if (y > anchorY - gap) {
+        y = anchorY - gap;
+      }
+    }
+    _clearTierYs[t] = y;
+    anchorY = y;
+    anchorIsHeart = (t === 0);
+  }
+
+  // 2) 上端 HUD 保護（minY 未満へ押し上げられたテキストがある場合のみ minY から下へ 23px 刻みで展開）
+  const topOcc = safeFinite(viewportState.topOccPx, 82);
+  const minY = Math.max(40, topOcc + 18);
+  let overflowTop = false;
+  for (let t = 3; t >= 1; t--) {
+    if (_clearTierSlots[t] && _clearTierYs[t] < minY) {
+      overflowTop = true;
+      break;
+    }
+  }
+
+  if (overflowTop) {
+    let floorY = minY;
+    for (let t = 3; t >= 1; t--) {
+      if (!_clearTierSlots[t]) continue;
+      if (_clearTierYs[t] < floorY) {
+        _clearTierYs[t] = floorY;
+      }
+      floorY = _clearTierYs[t] + CLEAR_COMPACT_GAP_PX;
+    }
+  }
+
+  // 3) 変更があったテキストスロットのみ DOM 差分適用
+  for (let t = 1; t <= 3; t++) {
+    const slot = _clearTierSlots[t];
+    if (!slot || !slot.el) continue;
+    const ry = Math.round(_clearTierYs[t]);
+    if (slot.lastTopPx !== ry) {
+      slot.lastTopPx = ry;
+      slot.el.style.top = `${ry}px`;
+    }
+  }
+
+  _clearTierSlots[0] = null;
+  _clearTierSlots[1] = null;
+  _clearTierSlots[2] = null;
+  _clearTierSlots[3] = null;
+}
+
+/**
  * 滞在型フローティング要素（台詞・クリアボーナス・ハート・お祝い・follow:'boss' / follow:'friend'）の画面座標を毎描画フレーム再投影追従
  * @param {HTMLElement} layer
  */
@@ -1215,6 +1307,8 @@ function updateTrackedFloatPositions(layer) {
       : proj.visible;
     applyClampedFloatPosition(entry, proj.x, proj.y, isVisible);
   }
+
+  enforceClearFloatSeparation();
 }
 
 /**
@@ -1230,26 +1324,29 @@ function clearResidualAmbientQuips() {
 }
 
 /**
- * 非追従スコア表示の近接 Y 自動スタッキング座標（最大 2 段 -22px）を算出
+ * 非追従スコア表示の近接 Y 自動スタッキング座標（実測幅考慮・最大 4 段 -24px）を算出
  * @param {number} rawX
  * @param {number} rawY
+ * @param {number} measuredW
  * @param {number} nowMs
  * @returns {number}
  */
-function resolveStackedScoreY(rawX, rawY, nowMs) {
+function resolveStackedScoreY(rawX, rawY, measuredW, nowMs) {
   for (let i = recentScoreFloats.length - 1; i >= 0; i--) {
     if (nowMs - recentScoreFloats[i].createdAt > SCORE_STACK_WINDOW_MS) {
       recentScoreFloats.splice(i, 1);
     }
   }
 
+  const safeW = Math.max(24, safeFinite(measuredW, 48));
   let stackedY = rawY;
   for (let level = 0; level < SCORE_STACK_MAX_LEVEL; level++) {
     let collided = false;
     for (let i = 0; i < recentScoreFloats.length; i++) {
       const r = recentScoreFloats[i];
+      const minDx = Math.max(SCORE_STACK_DX_PX, (safeW + safeFinite(r.w, 48)) * 0.48);
       if (
-        Math.abs(r.x - rawX) < SCORE_STACK_DX_PX &&
+        Math.abs(r.x - rawX) < minDx &&
         Math.abs(r.y - stackedY) < SCORE_STACK_DY_PX
       ) {
         collided = true;
@@ -1343,6 +1440,7 @@ export function flushFloatTextQueue() {
     let align = 'center';
     let follow = 'fixed';
     let holdUntilReplaced = false;
+    let clearTier = -1;
 
     if (rawTone === 'quippink' || rawTone === 'quippinkl' || rawTone === 'quippinkr') {
       align = rawTone === 'quippinkl' ? 'left' : (rawTone === 'quippinkr' ? 'right' : 'center');
@@ -1382,6 +1480,7 @@ export function flushFloatTextQueue() {
       populateDecoratedQuipChars(el, item.text, 'goal');
       cleanupMs = 1920;
       shouldTrack = true;
+      clearTier = 1;
     } else if (isLoopCelebrate) {
       const cfg = resolveLoopCelebrateContent(item.text);
       el.className = `float-celebrate ${cfg.loopClass}`;
@@ -1406,22 +1505,26 @@ export function flushFloatTextQueue() {
       el.textContent = item.text;
       cleanupMs = 1960;
       shouldTrack = true;
+      clearTier = 2;
     } else if (rawTone === 'nodmgbonus') {
       el.className = 'float-text tone-emerald is-clear-bonus';
       el.textContent = item.text;
       cleanupMs = 1960;
       shouldTrack = true;
+      clearTier = 3;
     } else if (rawTone === 'clearheart') {
       el.className = 'float-heart';
       el.innerHTML = SVG_HEART;
       cleanupMs = 2020;
       shouldTrack = true;
+      clearTier = 0;
     } else if (rawTone === 'clearhearthold') {
       el.className = 'float-heart is-hold';
       el.innerHTML = SVG_HEART;
       cleanupMs = 5000;
       shouldTrack = true;
       holdUntilReplaced = true;
+      clearTier = 0;
     } else if (rawTone === 'brokenheart') {
       el.className = 'float-broken-heart';
       el.innerHTML = SVG_HEART_HALF_LEFT + SVG_HEART_HALF_RIGHT;
@@ -1450,6 +1553,7 @@ export function flushFloatTextQueue() {
       projY: proj.y,
       align,
       follow,
+      clearTier,
       offsetX,
       offsetY,
       measuredW: isHeartKind ? 34 : 48,
@@ -1499,17 +1603,19 @@ export function flushFloatTextQueue() {
     entry.measuredW = Math.max(24, entry.el.offsetWidth || (entry.isHeartKind ? 34 : 48));
   }
 
-  // --- Pass 3: 一括座標適用（非追従スコアの近接 Y 自動スタッキング付）＆ 追跡・ライフサイクル登録 ---
+  // --- Pass 3: 一括座標適用（非追従スコアの実測幅考慮 4 段自動スタッキング付）＆ 追跡・ライフサイクル登録 ---
+  let addedClearTier = false;
   for (let i = 0; i < pendingFloatBatch.length; i++) {
     const entry = pendingFloatBatch[i];
     if (entry.removed) continue;
 
     if (!entry.shouldTrack) {
-      const stackedY = resolveStackedScoreY(entry.projX, entry.projY, nowMs);
+      const stackedY = resolveStackedScoreY(entry.projX, entry.projY, entry.measuredW, nowMs);
       applyClampedFloatPosition(entry, entry.projX, stackedY, true);
       recentScoreFloats.push({
         x: safeFinite(entry.lastLeftPx, entry.projX),
         y: safeFinite(entry.lastTopPx, stackedY),
+        w: entry.measuredW,
         createdAt: nowMs
       });
     } else {
@@ -1518,6 +1624,7 @@ export function flushFloatTextQueue() {
         : true;
       applyClampedFloatPosition(entry, entry.projX, entry.projY, initialVisible);
       activeTrackedFloats.push(entry);
+      if (entry.clearTier >= 0) addedClearTier = true;
     }
 
     if (!entry.holdUntilReplaced) {
@@ -1527,6 +1634,10 @@ export function flushFloatTextQueue() {
       });
     }
     entry.fallbackTimerId = window.setTimeout(entry.cleanup, entry.cleanupMs);
+  }
+
+  if (addedClearTier) {
+    enforceClearFloatSeparation();
   }
 
   pendingFloatBatch.length = 0;

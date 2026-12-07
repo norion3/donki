@@ -1,9 +1,8 @@
 /**
  * materials.js
- * @version v1.5 (Spiky Damaged Shared Material & 50m High-Volt Blue Energy Can Mesh - Phase 4)
+ * @version v1.6 (50m High-Volt Energy Can High-Contrast Metallic/Magenta Palette - Phase 1)
  * @changes
- *   - トゲ敵（spiky）の 1 発目被弾時共有マテリアル getSpikyDamagedMaterial()（キャッシュキー 'enemy_spiky_body_cracked'）を追加・エクスポートし、createEnemyMesh(type = 'walker', damaged = false) の本体メッシュへ name = 'enemy-body' を付与（spiky かつ damaged === true 時は共有ダメージマテリアルを適用）
- *   - createEnergyCanMesh(isHighVolt = false) へ 50m 高圧ブルー缶（青メタリック本体＋ライトシアンリム＋シアン白発光バンド・既存スリム寸法 0.25 / 0.27 / 0.265 維持）を追加
+ *   - createEnergyCanMesh(isHighVolt = true) の 50m 高圧缶配色を白銀メタリックボディ（0xcbd5e1）・濃鉄リム（0x1e293b）・鮮烈ネオンマゼンタ発光バンド（0xe879f9）へ高コントラスト化（既存スリム寸法 0.25 / 0.27 / 0.265 は完全維持）
  *
  * Tier 2 機構モジュール：Three.js 単一エントリ・GPUリソース共有キャッシュ・全3Dメッシュ生成工場
  */
@@ -452,8 +451,8 @@ export function createFireballMesh() {
 }
 
 /**
- * 4) エネルギー缶 ／ 高圧ブルー缶 メッシュ生成（50m コンベア工場用・半径 0.25 / リム 0.27 / バンド 0.265）
- * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧ブルー缶を生成
+ * 4) エネルギー缶 ／ 高圧缶（白銀メタリック＋ネオンマゼンタ帯）メッシュ生成（50m コンベア工場用・半径 0.25 / リム 0.27 / バンド 0.265）
+ * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧缶を生成
  * @returns {THREE.Group}
  */
 export function createEnergyCanMesh(isHighVolt = false) {
@@ -462,11 +461,11 @@ export function createEnergyCanMesh(isHighVolt = false) {
   const bodyGeo = getSharedCylinderGeo(0.25, 0.25, 0.64, 14);
   const bodyMat = isHighVolt
     ? getSharedStandardMat('energy_can_hv_body', {
-        color: 0x0284c7,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.52,
-        metalness: 0.85,
-        roughness: 0.22
+        color: 0xcbd5e1,
+        emissive: 0x334155,
+        emissiveIntensity: 0.28,
+        metalness: 0.88,
+        roughness: 0.18
       })
     : getSharedStandardMat('energy_can_body', {
         color: 0xea580c,
@@ -483,7 +482,7 @@ export function createEnergyCanMesh(isHighVolt = false) {
   // 上下メタリックリム
   const rimGeo = getSharedCylinderGeo(0.27, 0.27, 0.06, 14);
   const rimMat = isHighVolt
-    ? getSharedStandardMat('energy_can_hv_rim', { color: 0x7dd3fc, metalness: 0.88, roughness: 0.20 })
+    ? getSharedStandardMat('energy_can_hv_rim', { color: 0x1e293b, metalness: 0.82, roughness: 0.26 })
     : getSharedStandardMat('energy_can_rim', { color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 });
   const rimTop = new THREE.Mesh(rimGeo, rimMat);
   rimTop.position.y = 0.64;
@@ -497,10 +496,10 @@ export function createEnergyCanMesh(isHighVolt = false) {
   const bandGeo = getSharedCylinderGeo(0.265, 0.265, 0.14, 14);
   const bandMat = isHighVolt
     ? getSharedStandardMat('energy_can_hv_band', {
-        color: 0xe0f2fe,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 0.90,
-        roughness: 0.16
+        color: 0xf5d0fe,
+        emissive: 0xe879f9,
+        emissiveIntensity: 0.95,
+        roughness: 0.14
       })
     : getSharedStandardMat('energy_can_band', {
         color: 0xfef08a,

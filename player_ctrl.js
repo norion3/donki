@@ -1,8 +1,10 @@
 /**
  * player_ctrl.js
- * @version v1.17 (Single-Punch Sequence Increment for 2-Hit Spiky Tracking - Phase 7)
+ * @version v1.18 (Clear/Collapse Hazard Cleanup & Unified Rivet Hole Visual Open - Phase 3)
  * @changes
- *   - パンチ発火時に stageRuntime.punchSeq += 1 をインクリメント（stageRuntime.punchHitCount = 0 の直後）し、2 発撃破敵に対する 1 パンチ 1 ヒット判定を保証
+ *   - world.js から openRivetHoleVisual および clearHazardsOnStageClear をインポート
+ *   - triggerStageClear() で clearHazardsOnStageClear(false)、triggerRivetCollapseClear() で clearHazardsOnStageClear(true) を呼び出し、クリア・100m 崩落時の空中残存オブジェクトを完全根絶
+ *   - updateRivetHoleDelays() の 24Hz 点滅上書きを削除して world.js（28Hz＋ガタつき）へ一本化し、穴開放時に openRivetHoleVisual(r) を呼び出すよう修正
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -68,7 +70,9 @@ import {
   world3D,
   spawnParticles,
   applyRivetPulledVisual,
+  openRivetHoleVisual,
   triggerCenterFloorCollapseVisual,
+  clearHazardsOnStageClear,
   removeEntityMesh
 } from './world.js?v=1';
 
@@ -548,6 +552,7 @@ export function triggerStageClear() {
     bossCtrl.heldMesh = null;
   }
   bossCtrl.phase = 'idle';
+  clearHazardsOnStageClear(false);
 
   player.onLadder = null;
   player.onElevator = null;
@@ -632,6 +637,7 @@ export function triggerRivetCollapseClear() {
 
   sound.playClear(true, 0.16);
   triggerCenterFloorCollapseVisual();
+  clearHazardsOnStageClear(true);
 
   // ボスを中央崩落落下フェーズへ切り替え
   bossCtrl.phase = 'falling';
@@ -681,6 +687,7 @@ export function triggerRivetCollapseClear() {
 
 /**
  * 100m 抜かれた杭の遅延崩落タイマーを固定物理ステップで更新
+ * （遅延崩落中の点滅・ガタつき演出は world.js 側 28Hz へ一本化）
  * @param {number} dt 秒
  */
 function updateRivetHoleDelays(dt) {
@@ -690,17 +697,11 @@ function updateRivetHoleDelays(dt) {
     if (!r.pulled || r.holeOpen !== false) continue;
 
     r.holeDelay = Math.max(0, safeFinite(r.holeDelay, 0) - dt);
-    const plugGroup = world3D.rivetPlugMap ? world3D.rivetPlugMap.get(r.id) : null;
 
     if (r.holeDelay <= 0) {
       r.holeOpen = true;
-      if (plugGroup) {
-        plugGroup.visible = false;
-      }
+      openRivetHoleVisual(r);
       spawnParticles(r.x, r.y - 0.12, Z_LAYERS.RIVET, 0xfde047, 8, 3.6);
-    } else if (plugGroup) {
-      // 遅延崩落中のプラグ点滅予告（視覚と物理を100%一致）
-      plugGroup.visible = Math.floor(r.holeDelay * 24) % 2 === 0;
     }
   }
 }

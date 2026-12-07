@@ -1,9 +1,9 @@
 /**
  * main.js
- * @version v1.9 (Initial Sound Button Hint Pulse & Game Over Stage Pass-Through - Phase 11)
+ * @version v1.10 (Context Restore Sound Hint Pulse & Unused Argument Cleanup - Phase 6)
  * @changes
- *   - dom_ui.js から triggerSoundHintPulse をインポートし、completeIntroToPlaying() 内で初回 1 回限定の音量ボタン脈動案内を呼び出し
- *   - handleGameOverAfterglow() から showGameOverModal(gameState.score, gameState.stageIndex, gameState.loop) へ到達ステージおよび周回数を明示渡し
+ *   - onContextRestored() 内の OP 強制終了経路でも triggerSoundHintPulse() を呼び出すよう追加
+ *   - onContextRestored() 内の rebuildStageAfterContextRestore(stageRuntime.stageDef) から未使用引数を削除し rebuildStageAfterContextRestore() へ統一
  *
  * Tier 4 統合エントリモジュール：全モジュール結線・メインゲームループ・ステージ／周回進行管理
  */
@@ -771,9 +771,10 @@ function bootApplication() {
         gameState.isWaitingStart = false;
         gameState.hudDirty = true;
         resetInputState();
+        triggerSoundHintPulse();
       }
       if (stageRuntime.stageDef) {
-        rebuildStageAfterContextRestore(stageRuntime.stageDef);
+        rebuildStageAfterContextRestore();
       }
       snapCameraToStage();
       updateShadowCameraFollow();

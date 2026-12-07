@@ -1,11 +1,11 @@
 /**
  * world.js
- * @version v1.10 (Loop Background Tint, Spiky 2-Hit Initial State, High-Volt Blue Can Spawner & Context Restore Sync - Phase 5)
+ * @version v1.11 (Full-Pool Particle Clear, Enhanced Loop Tint, 100m Center Ladder Collapse & Clear Hazard Cleanup - Phase 2)
  * @changes
- *   - buildStageWorld() へ周回別ダークティントヘルパー resolveLoopTintedHex()（L1 完全不変・L2〜L5 さりげない背景＆霧＆ビルシルエット色調変化・キャッシュキー bg_building_flat_${stageIdx}_L${tierIdx} 分離）を追加
- *   - spawnEnemyEntity() へ hp（spiky: 2 / walker: 1）・stunTimer: 0・lastHitPunchSeq: -1 を付与
- *   - spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef, isHighVolt = false) へ isHighVolt 保持および createEnergyCanMesh(highVolt) メッシュ分岐を追加
- *   - rebuildStageAfterContextRestore() にてダメージ済み spiky（en.hp <= 1）および高圧ブルー缶（can.isHighVolt）の 3D メッシュ状態を完全復元
+ *   - clearParticles() を事前確保済み全 96 メッシュ配列 particleAllMeshes 走査へ修正し、ステージ遷移・リトライ・ワープ時の空中静止パーティクル残存（背景のシミ）およびプール目減りを根絶
+ *   - LOOP_BG_TINTS を暗色 4 段階（L2 深ワイン / L3 深紫ネオン / L4 深紅 / L5+ 深ブロンズ金）へ調整し、liftHexBrightness(bgColor, 11) で L2〜L5 ビルシルエットへ均一コントラスト +11 を付与（L1 完全不変）
+ *   - buildLadderGeometry() へ 100m 中央崩落はしご判定を追加し、collapsibleCenter 内の中央はしご 5 本を個別子横木付きで world3D.collapsibleSegments へ登録（全杭抜き時に中央床と同時崩落）
+ *   - clearHazardsOnStageClear(collapseCenter = false) を追加・エクスポートし、クリア時の動的ハザード＆敵の一斉小粒子消滅および 100m 崩落時の中央木箱・中央アイテムの同時落下＆配列除去を実装
  *
  * Tier 2 機構モジュール：3Dワールド構築・ステージ切替・キャラクター管理・パーティクル＆エンティティ生成
  */
@@ -36,6 +36,7 @@ import {
   stageRuntime,
   viewportState,
   entities,
+  clearArrayInPlace,
   swapRemoveAt
 } from './world_state.js?v=1';
 
@@ -117,13 +118,13 @@ const _instDummy = new THREE.Object3D();
 const SHADOW_TEXEL_X = 20 / 1024;
 const SHADOW_TEXEL_Y = 22 / 1024;
 
-/** 周回別背景・霧・ビルシルエット用ダークティント（L1完全不変・L2〜L5さりげない色調変化） */
+/** 周回別背景・霧・ビルシルエット用ダークティント（L1完全不変・L2〜L5暗色視認性維持＆色相差明確化） */
 const LOOP_BG_TINTS = Object.freeze([
   null,
-  Object.freeze({ target: 0x2a1420, mix: 0.24 }), // L2: 夕焼け寄りダーク
-  Object.freeze({ target: 0x1e1136, mix: 0.28 }), // L3: 深紫ネオン寄りダーク
-  Object.freeze({ target: 0x2d0f1d, mix: 0.30 }), // L4: 紅深ダーク
-  Object.freeze({ target: 0x241c0d, mix: 0.32 })  // L5+: 深金ナイトダーク
+  Object.freeze({ target: 0x3d142a, mix: 0.48 }), // L2: 深ワインダーク
+  Object.freeze({ target: 0x26124d, mix: 0.50 }), // L3: 深紫ネオンダーク
+  Object.freeze({ target: 0x451020, mix: 0.50 }), // L4: 深紅ダーク
+  Object.freeze({ target: 0x3b2c0d, mix: 0.52 })  // L5+: 深ブロンズ金ダーク
 ]);
 
 /**
@@ -136,7 +137,7 @@ function getLoopTierIdx(loopNum) {
 }
 
 /**
- * 基準背景色へ周回別の控えめなダークティントを純粋整数演算で適用（L1 は完全不変）
+ * 基準背景色へ周回別のダークティントを純粋整数演算で適用（L1 は完全不変）
  * @param {number} baseHex
  * @param {number} loopNum
  * @returns {number}
@@ -157,6 +158,20 @@ function resolveLoopTintedHex(baseHex, loopNum) {
   const r = clamp(Math.round(br + (tr - br) * m), 0, 255);
   const g = clamp(Math.round(bg + (tg - bg) * m), 0, 255);
   const b = clamp(Math.round(bb + (tb - bb) * m), 0, 255);
+  return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * 基準 RGB 値へ均一な明度オフセットを加算（L2〜L5 背景ビルシルエット用 +11 コントラスト）
+ * @param {number} hex
+ * @param {number} delta
+ * @returns {number}
+ */
+function liftHexBrightness(hex, delta) {
+  const d = Math.round(safeFinite(delta, 0));
+  const r = clamp(((hex >> 16) & 0xff) + d, 0, 255);
+  const g = clamp(((hex >> 8) & 0xff) + d, 0, 255);
+  const b = clamp((hex & 0xff) + d, 0, 255);
   return (r << 16) | (g << 8) | b;
 }
 
@@ -189,18 +204,24 @@ function initParticlePool() {
 }
 
 /**
- * 稼働中の全パーティクルを即時プールへ返却（ステージ切替・リトライ用）
+ * 全 96 個の事前確保パーティクルメッシュを強制非表示化し空きプールを完全再構築（空中静止残留＆プールリーク根絶）
  */
 export function clearParticles() {
   for (let i = 0; i < entities.particles.length; i++) {
     const p = entities.particles[i];
-    if (p && p.mesh) {
-      p.mesh.visible = false;
-      particleFreeList.push(p.mesh);
+    if (p && typeof p === 'object' && 'mesh' in p) {
       p.mesh = null;
     }
   }
   entities.particles.length = 0;
+
+  particleFreeList.length = 0;
+  for (let i = 0; i < particleAllMeshes.length; i++) {
+    const m = particleAllMeshes[i];
+    if (!m) continue;
+    m.visible = false;
+    particleFreeList.push(m);
+  }
 }
 
 /**
@@ -862,12 +883,13 @@ function syncRetractableLadderVisualState(rl, isConnected) {
 }
 
 /**
- * 固定はしご・50m 電動伸縮はしごの 3D ジオメトリを構築
+ * 固定はしご・50m 電動伸縮はしご・100m 中央崩落はしごの 3D ジオメトリを構築
  * @param {object} lad
  * @param {number} ladIndex
  * @param {Array<number>|null} [fixedRungCollector=null] 固定はしご横木用 InstancedMesh 収集バッファ
+ * @param {boolean} [isCollapsible=false] 100m 中央崩落に連動落下するはしごの場合 true
  */
-function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
+function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null, isCollapsible = false) {
   const h = Math.max(0.5, lad.yTop - lad.yBottom);
   const isRetract = Boolean(lad.retractable);
 
@@ -901,7 +923,7 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
   ladRoot.position.set(lad.x, lad.yBottom, 1.02);
 
   if (!isRetract) {
-    // 固定はしご
+    // 固定はしご（100m 中央崩落はしごは横木を個別子メッシュ化し同時落下させる）
     const railGeo = getSharedCylinderGeo(0.048, 0.048, h + 0.14, 8);
     [-0.27, 0.27].forEach((rx) => {
       const rail = new THREE.Mesh(railGeo, railMatOn);
@@ -910,7 +932,7 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
     });
 
     const rungCount = Math.max(4, Math.floor(h / 0.38));
-    if (fixedRungCollector) {
+    if (fixedRungCollector && !isCollapsible) {
       for (let r = 0; r < rungCount; r++) {
         const ry = 0.20 + (r / rungCount) * (h - 0.26);
         fixedRungCollector.push(lad.x, lad.yBottom + ry, 1.02);
@@ -929,6 +951,16 @@ function buildLadderGeometry(lad, ladIndex, fixedRungCollector = null) {
       }
     }
     world3D.stageGroup.add(ladRoot);
+
+    if (isCollapsible) {
+      world3D.collapsibleSegments.push({
+        group: ladRoot,
+        baseY: ladRoot.position.y,
+        vy: 0,
+        rotSpeed: (Math.random() - 0.5) * 2.0,
+        falling: false
+      });
+    }
   } else {
     // 50m 電動伸縮はしご：2段構造（下部固定 52%・上部可動 54%・重なり 6%）＋接続状態発光切替
     const railMatOff = getSharedStandardMat('ladder_retract_rail_off', {
@@ -1206,7 +1238,7 @@ export function buildStageWorld(stageDef) {
 
   clearStageWorld();
 
-  // ステージ別テーマ背景色＆霧色同期（L1完全不変・L2〜L5さりげないダークティント適用）
+  // ステージ別テーマ背景色＆霧色同期（L1完全不変・L2〜L5暗色ダークティント適用）
   const loopNum = safeFinite(gameState.loop, 1);
   const tierIdx = getLoopTierIdx(loopNum);
   const bgColor = resolveLoopTintedHex(stageDef.themeBg || 0x0f172a, loopNum);
@@ -1348,9 +1380,16 @@ export function buildStageWorld(stageDef) {
     world3D.stageGroup.add(stepInst);
   });
 
-  // 4) はしご構築（固定＆電動伸縮）
+  // 4) はしご構築（固定＆電動伸縮・100m 中央崩落はしご 5 本は collapsibleSegments 登録）
+  const isInCollapsibleCenter = (fl, lx) =>
+    Boolean(fl && fl.collapsibleCenter && lx > fl.collapsibleCenter.xMin && lx < fl.collapsibleCenter.xMax);
   for (let i = 0; i < stageDef.ladders.length; i++) {
-    buildLadderGeometry(stageDef.ladders[i], i, fixedRungPositions);
+    const lad = stageDef.ladders[i];
+    const isCollapsibleLadder = !lad.retractable && (
+      isInCollapsibleCenter(stageDef.floors[lad.fromFloor], lad.x) ||
+      isInCollapsibleCenter(stageDef.floors[lad.toFloor], lad.x)
+    );
+    buildLadderGeometry(lad, i, isCollapsibleLadder ? null : fixedRungPositions, isCollapsibleLadder);
   }
 
   // 4b) 固定はしご横木 InstancedMesh 一括生成（frustumCulled = false）
@@ -1417,10 +1456,12 @@ export function buildStageWorld(stageDef) {
     world3D.goalRingMesh = ring;
   }
 
-  // 9) 背景の奥行き夜景ビルシルエット（ステージ別＆周回別ダークフラットシルエット・キャッシュ分離）
+  // 9) 背景の奥行き夜景ビルシルエット（L1 は完全不変・L2〜L5 は背景に対して均一コントラスト +11）
   const bgSilhouetteColors = [0x162036, 0x12243a, 0x112d2b, 0x291b11];
   const stageIdx = Number.isFinite(stageDef.index) ? clamp(Math.floor(stageDef.index), 0, 3) : 0;
-  const bgSilhouetteColor = resolveLoopTintedHex(bgSilhouetteColors[stageIdx] || 0x162036, loopNum);
+  const bgSilhouetteColor = tierIdx === 0
+    ? (bgSilhouetteColors[stageIdx] || 0x162036)
+    : liftHexBrightness(bgColor, 11);
   const bgMat = getSharedBasicMat(`bg_building_flat_${stageIdx}_L${tierIdx}`, {
     color: bgSilhouetteColor,
     fog: false
@@ -1663,6 +1704,104 @@ export function removeEntityMesh(mesh) {
 }
 
 /**
+ * ステージクリア・100m 崩落瞬間に、空中に残る動的ハザード＆敵を一斉小粒子消滅させて画面をすっきり整える
+ * collapseCenter === true（100m 崩落時）は、中央エリア（|x| < 1.85 かつ y > 1.5）の未破壊木箱＆未回収アイテムも中央床と同時落下させる
+ * @param {boolean} [collapseCenter=false]
+ */
+export function clearHazardsOnStageClear(collapseCenter = false) {
+  // 1) 25m タル一斉消滅
+  for (let i = 0; i < entities.barrels.length; i++) {
+    const b = entities.barrels[i];
+    if (b && b.alive) {
+      spawnParticles(b.x, b.y, safeFinite(b.z, Z_LAYERS.HAZARD), b.isIron ? 0x38bdf8 : 0xfbbf24, 3, 3.8);
+    }
+    if (b && b.mesh) removeEntityMesh(b.mesh);
+  }
+  clearArrayInPlace(entities.barrels);
+
+  // 2) 50m エネルギー缶／高圧缶一斉消滅
+  for (let i = 0; i < entities.cans.length; i++) {
+    const c = entities.cans[i];
+    if (c && c.alive) {
+      spawnParticles(c.x, c.y + 0.34, safeFinite(c.z, Z_LAYERS.HAZARD), c.isHighVolt ? 0xe879f9 : 0xf97316, 3, 3.8);
+    }
+    if (c && c.mesh) removeEntityMesh(c.mesh);
+  }
+  clearArrayInPlace(entities.cans);
+
+  // 3) 75m バウンドジャッキ一斉消滅
+  for (let i = 0; i < entities.jacks.length; i++) {
+    const jk = entities.jacks[i];
+    if (jk && jk.alive) {
+      spawnParticles(jk.x, jk.y + 0.35, safeFinite(jk.z, Z_LAYERS.HAZARD), 0xfde047, 3, 4.0);
+    }
+    if (jk && jk.mesh) removeEntityMesh(jk.mesh);
+  }
+  clearArrayInPlace(entities.jacks);
+
+  // 4) 巡回敵・トゲ敵一斉消滅
+  for (let i = 0; i < entities.enemies.length; i++) {
+    const en = entities.enemies[i];
+    if (en && en.alive) {
+      spawnParticles(en.x, en.y + 0.4, safeFinite(en.z, Z_LAYERS.ENEMY), en.type === 'spiky' ? 0xc084fc : 0x34d399, 3, 4.0);
+    }
+    if (en && en.mesh) removeEntityMesh(en.mesh);
+  }
+  clearArrayInPlace(entities.enemies);
+
+  // 5) 火の玉ボット一斉消滅
+  for (let i = 0; i < entities.fireballs.length; i++) {
+    const fb = entities.fireballs[i];
+    if (fb && fb.alive) {
+      spawnParticles(fb.x, fb.y + 0.4, safeFinite(fb.z, Z_LAYERS.FIREBALL), 0xf97316, 3, 4.2);
+    }
+    if (fb && fb.mesh) removeEntityMesh(fb.mesh);
+  }
+  clearArrayInPlace(entities.fireballs);
+
+  // 6) 100m 中央崩落時のみ：中央エリア（|x| < 1.85 かつ y > 1.5）の未破壊木箱＆未回収アイテムを中央床と一緒に崩落させる
+  if (collapseCenter) {
+    for (let i = entities.crates.length - 1; i >= 0; i--) {
+      const cr = entities.crates[i];
+      if (!cr || !cr.alive) continue;
+      if (Math.abs(cr.x) < 1.85 && cr.y > 1.5) {
+        if (cr.mesh) {
+          world3D.collapsibleSegments.push({
+            group: cr.mesh,
+            baseY: cr.mesh.position.y,
+            vy: -1.1 - Math.random() * 0.6,
+            rotSpeed: (Math.random() - 0.5) * 3.0,
+            falling: true
+          });
+          cr.mesh = null;
+        }
+        swapRemoveAt(entities.crates, i);
+      }
+    }
+
+    for (let i = entities.pickups.length - 1; i >= 0; i--) {
+      const pk = entities.pickups[i];
+      if (!pk || pk.collected) continue;
+      if (Math.abs(pk.x) < 1.85 && pk.y > 1.5) {
+        if (pk.mesh) {
+          const guide = pk.mesh.getObjectByName('battery-guide-ring');
+          if (guide) guide.visible = false;
+          world3D.collapsibleSegments.push({
+            group: pk.mesh,
+            baseY: pk.mesh.position.y,
+            vy: -1.0 - Math.random() * 0.6,
+            rotSpeed: (Math.random() - 0.5) * 3.2,
+            falling: true
+          });
+          pk.mesh = null;
+        }
+        swapRemoveAt(entities.pickups, i);
+      }
+    }
+  }
+}
+
+/**
  * 25m タルを生成して entities.barrels へ追加
  */
 export function spawnBarrelEntity(isIron, x, y, vx, vy, floorIdx, dropBounce = true) {
@@ -1754,13 +1893,13 @@ export function spawnFireballEntity(floorIdx, x, stageDef, speedMul = 1.0) {
 }
 
 /**
- * 50m エネルギー缶／高圧ブルー缶を生成して entities.cans へ追加
+ * 50m エネルギー缶／高圧缶を生成して entities.cans へ追加
  * @param {number} floorIdx
  * @param {number} x
  * @param {number} dir
  * @param {number} speed
  * @param {object} stageDef
- * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧ブルー缶を生成
+ * @param {boolean} [isHighVolt=false] true で通常パンチ弾かれの高圧缶を生成
  */
 export function spawnEnergyCanEntity(floorIdx, x, dir, speed, stageDef, isHighVolt = false) {
   if (!world3D.entityGroup || !stageDef) return null;

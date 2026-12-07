@@ -1,11 +1,10 @@
 /**
  * entity.js
- * @version v1.12 (50m High-Volt Blue Can & 2-Hit Spiky Enemy with Stun/Safe Pushback - Phase 8)
+ * @version v1.13 (Unified Spiky Stun Grace, High-Volt Magenta VFX & Rivet Hole Trap Escape - Phase 4)
  * @changes
- *   - materials.js から getSpikyDamagedMaterial をインポート
- *   - updateConveyorsAndCans() へ 50m 高圧ブルー缶（diff.highVoltCanRatio 生成・通常パンチ弾かれ playClang()＋HARD!＋applySafePunchRecoil()・ハイパー破壊 VOLT SMASH!／SMASH_HIGH_VOLT_CAN・飛び越え JUMP_HIGH_VOLT_CAN）を実装
- *   - isBackProbeUnsafe() を切り出して背後オイル炉チェックを追加し、applySafePunchRecoil() およびトゲ敵 1 発目小反動の背後安全ガードを強化
- *   - updateEnemies() へトゲ敵（spiky）2 発撃破を実装（stageRuntime.punchSeq による 1 振り 1 ヒット保証・1 発目 CRACK!＋共有ダメージマテリアル切替＋stunTimer = 0.45 ＆ 震え演出＋安全 4 刻み押し出し＋背後安全小反動＋直後 0.20s 接触猶予・2 発目またはハイパー時即 KO ＆ registerPunchHit()）
+ *   - updateEnemies() のトゲ敵 1 発目ひるみ中における接触猶予を en.stunTimer > 0.25 → en.stunTimer > 0（0.45s 全体）へ統一
+ *   - updateConveyorsAndCans() の 50m 高圧缶における粉砕・弾かれパーティクル色を 0xe879f9、弾かれ文字 HARD! のトーンを 'rose' へ同期
+ *   - 開いた杭穴内部の判定ヘルパー findPulledRivetHoleAt(floorIdx, x) を追加し、updateEnemies() および updateFireballs() で穴開通瞬間に真上に居た個体を近い外側へ自然脱出させて高速反転固着を根絶
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -191,6 +190,26 @@ function hasSameFloorFireballNear(floorIdx, x, threshold) {
 }
 
 /**
+ * 指定フロア・X座標が開いた杭穴（holeOpen !== false）の内部にある場合、該当杭オブジェクトを返す（ゼロアロケーション）
+ * @param {number} floorIdx
+ * @param {number} x
+ * @returns {object|null}
+ */
+function findPulledRivetHoleAt(floorIdx, x) {
+  const rivets = entities.rivets;
+  if (!rivets || rivets.length === 0) return null;
+  for (let i = 0; i < rivets.length; i++) {
+    const r = rivets[i];
+    if (r.pulled && r.holeOpen !== false && r.floorIdx === floorIdx) {
+      if (Math.abs(x - r.x) < r.holeHalfWidth) {
+        return r;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 1 回のパンチ振り内での同時複数撃破を記録し、2 体目以降へ固定 +100 ボーナスを加算する
  * @param {number} wx
  * @param {number} wy
@@ -242,7 +261,7 @@ function isBackProbeUnsafe(stageDef, recoilDir) {
 }
 
 /**
- * 硬い敵（鉄タル・高圧ブルー缶・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
+ * 硬い敵（鉄タル・高圧缶・ジャッキ・火の玉）に通常パンチが弾かれた際の反動を安全適用
  * - 基本反動を 2.0 へ軽減し、背後 0.45u が島端・杭穴・オイル炉（あるいはリフト乗車中）なら 0.6 へ抑制して自爆落下／火傷を防止
  * - 同一サブステップ内の後続エンティティ貫通・二重反動を防ぐため workBuffers.punchBox.active を即時 false 化
  * @param {object} stageDef
@@ -637,11 +656,11 @@ function updateBarrels(dt, stageDef, diff, punchBox) {
 }
 
 /* ============================================================================
- * 3. 50m 反転コンベア ＆ エネルギー缶／高圧ブルー缶更新（6層 Z 動的回避対応）
+ * 3. 50m 反転コンベア ＆ エネルギー缶／高圧缶更新（6層 Z 動的回避対応）
  * ========================================================================== */
 
 /**
- * 50m 反転コンベアの方向切替・警告音およびエネルギー缶／高圧ブルー缶のスポーン・移動・接触を更新
+ * 50m 反転コンベアの方向切替・警告音およびエネルギー缶／高圧缶のスポーン・移動・接触を更新
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -668,7 +687,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
     }
   }
 
-  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul へ一本化・高圧ブルー缶混入）
+  // 2) エネルギー缶スポーナー（開始直後 0.65s 初手猶予中は待機・周回別間隔倍率 canIntervalMul へ一本化・高圧缶混入）
   if (!inReadyGrace) {
     const canIntervalMul = Math.max(0.5, safeFinite(diff && diff.canIntervalMul, 1.0));
     const highVoltRatio = clamp(safeFinite(diff && diff.highVoltCanRatio, 0), 0, 0.8);
@@ -793,7 +812,7 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
       can.mesh.rotation.y += dt * 3.0;
     }
 
-    // パンチ判定（通常缶は破壊、高圧ブルー缶は通常パンチ弾かれ・ハイパー中のみ粉砕可能）
+    // パンチ判定（通常缶は破壊、高圧缶は通常パンチ弾かれ・ハイパー中のみ粉砕可能）
     if (punchBox.active && intersectsPointBox2D(can.x, can.y + 0.34, punchBox.x, punchBox.y, punchBox.rx, punchBox.ry)) {
       const cx = can.x;
       const cy = can.y;
@@ -819,12 +838,12 @@ function updateConveyorsAndCans(dt, stageDef, diff, punchBox, inReadyGrace) {
         sound.playSmash();
         gameState.hitstopTimer = 0.04;
         gameState.shakeTimer = 0.10;
-        spawnParticles(cx, cy + 0.35, cz, isHV ? 0x38bdf8 : 0xf97316, 14, 5.8);
+        spawnParticles(cx, cy + 0.35, cz, isHV ? 0xe879f9 : 0xf97316, 14, 5.8);
         continue;
       } else {
         sound.playClang();
-        spawnParticles(cx, cy + 0.35, cz, 0x7dd3fc, 6, 4.0);
-        enqueueFloatText(cx, cy + 0.55, 'HARD!', 'sky');
+        spawnParticles(cx, cy + 0.35, cz, 0xe879f9, 6, 4.0);
+        enqueueFloatText(cx, cy + 0.55, 'HARD!', 'rose');
         applySafePunchRecoil(stageDef);
       }
     }
@@ -992,7 +1011,7 @@ function updateJacks(dt, stageDef, punchBox) {
  * ========================================================================== */
 
 /**
- * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・オイル炉手前での自動反転＋トゲ敵2発撃破＋動的 Z 回避付き）
+ * ステージ配置の巡回敵・トゲ敵を更新（100m 杭穴手前・穴内脱出・オイル炉手前での自動反転＋トゲ敵2発撃破＋動的 Z 回避付き）
  * @param {number} dt
  * @param {object} stageDef
  * @param {object} diff
@@ -1025,33 +1044,41 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     if (en.stunTimer > 0) {
       en.stunTimer = Math.max(0, safeFinite(en.stunTimer, 0) - dt);
     } else {
-      const nextX = en.x + en.dir * en.speed * speedScale * dt;
+      // 100m 杭穴開通瞬間に穴の真上に居た場合は近い外側へ自然脱出させて高速反転固着を根絶
+      const trappedHole = findPulledRivetHoleAt(en.floorIdx, en.x);
+      if (trappedHole) {
+        const escapeDir = en.x >= trappedHole.x ? 1 : -1;
+        en.dir = escapeDir;
+        en.x = clamp(en.x + escapeDir * en.speed * speedScale * dt, minPatrolX, maxPatrolX);
+      } else {
+        const nextX = en.x + en.dir * en.speed * speedScale * dt;
 
-      // 50m 3F / 25m 1F 等の同フロアにあるオイル炉中心から 0.72u 手前で自動反転
-      let hitFurnace = false;
-      if (stageDef.furnaces && stageDef.furnaces.length > 0) {
-        for (let f = 0; f < stageDef.furnaces.length; f++) {
-          const fn = stageDef.furnaces[f];
-          if (fn.floorIdx !== en.floorIdx) continue;
-          if (Math.abs(nextX - fn.x) < 0.72 && (fn.x - en.x) * en.dir >= 0) {
-            hitFurnace = true;
-            break;
+        // 50m 3F / 25m 1F 等の同フロアにあるオイル炉中心から 0.72u 手前で自動反転
+        let hitFurnace = false;
+        if (stageDef.furnaces && stageDef.furnaces.length > 0) {
+          for (let f = 0; f < stageDef.furnaces.length; f++) {
+            const fn = stageDef.furnaces[f];
+            if (fn.floorIdx !== en.floorIdx) continue;
+            if (Math.abs(nextX - fn.x) < 0.72 && (fn.x - en.x) * en.dir >= 0) {
+              hitFurnace = true;
+              break;
+            }
           }
         }
-      }
 
-      // 端・オイル炉手前・100m の抜かれた杭穴手前で反転
-      const hitRivetHole = isPointOverPulledRivetHole(en.floorIdx, nextX + en.dir * 0.28, entities.rivets);
-      if (hitRivetHole || hitFurnace) {
-        en.dir *= -1;
-      } else if (nextX >= maxPatrolX) {
-        en.x = maxPatrolX;
-        en.dir = -1;
-      } else if (nextX <= minPatrolX) {
-        en.x = minPatrolX;
-        en.dir = 1;
-      } else {
-        en.x = nextX;
+        // 端・オイル炉手前・100m の抜かれた杭穴手前で反転
+        const hitRivetHole = isPointOverPulledRivetHole(en.floorIdx, nextX + en.dir * 0.28, entities.rivets);
+        if (hitRivetHole || hitFurnace) {
+          en.dir *= -1;
+        } else if (nextX >= maxPatrolX) {
+          en.x = maxPatrolX;
+          en.dir = -1;
+        } else if (nextX <= minPatrolX) {
+          en.x = minPatrolX;
+          en.dir = 1;
+        } else {
+          en.x = nextX;
+        }
       }
     }
 
@@ -1178,8 +1205,8 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
         spawnParticles(ex, ey + 0.3, ez, 0x34d399, 14, 5.5);
         addScore(SCORE_VALUES.STOMP_WALKER, ex, ey + 0.5, `STOMP! +${SCORE_VALUES.STOMP_WALKER}`, 'emerald');
         continue;
-      } else if (en.type === 'spiky' && en.stunTimer > 0.25) {
-        // トゲ敵 1 発目ヒット直後の 0.20s 接触猶予（0.45s → 0.25s）
+      } else if (en.type === 'spiky' && en.stunTimer > 0) {
+        // トゲ敵 1 発目ひるみ中（0.45s 全体）の接触猶予
       } else {
         if (isStomp && en.type === 'spiky' && player.invulnTimer <= 0) {
           sound.playClang();
@@ -1301,21 +1328,29 @@ function updateFireballs(dt, stageDef, diff, punchBox, inReadyGrace) {
         minX = Math.max(minX, stageDef.boss.hurtMinX + 0.35);
       }
 
-      const nextX = fb.x + fb.dir * fb.speed * dt;
-      // 100m 抜かれた杭穴は火の玉も越えられない（戦略的隔離が可能）
-      const blockedByHole = isPointOverPulledRivetHole(fb.floorIdx, nextX + fb.dir * 0.26, entities.rivets);
-      const blockedBySolid = !isSolidFloorAt(fl, nextX, entities.rivets, stageRuntime.isCollapsed, -0.20);
-
-      if (blockedByHole || blockedBySolid) {
-        fb.dir *= -1;
-      } else if (nextX >= maxX) {
-        fb.x = maxX;
-        fb.dir = -1;
-      } else if (nextX <= minX) {
-        fb.x = minX;
-        fb.dir = 1;
+      // 100m 杭穴開通瞬間に穴の真上に居た場合は近い外側へ自然脱出させて高速反転固着を根絶
+      const trappedHole = findPulledRivetHoleAt(fb.floorIdx, fb.x);
+      if (trappedHole) {
+        const escapeDir = fb.x >= trappedHole.x ? 1 : -1;
+        fb.dir = escapeDir;
+        fb.x = clamp(fb.x + escapeDir * fb.speed * dt, minX, maxX);
       } else {
-        fb.x = nextX;
+        const nextX = fb.x + fb.dir * fb.speed * dt;
+        // 100m 抜かれた杭穴は火の玉も越えられない（戦略的隔離が可能）
+        const blockedByHole = isPointOverPulledRivetHole(fb.floorIdx, nextX + fb.dir * 0.26, entities.rivets);
+        const blockedBySolid = !isSolidFloorAt(fl, nextX, entities.rivets, stageRuntime.isCollapsed, -0.20);
+
+        if (blockedByHole || blockedBySolid) {
+          fb.dir *= -1;
+        } else if (nextX >= maxX) {
+          fb.x = maxX;
+          fb.dir = -1;
+        } else if (nextX <= minX) {
+          fb.x = minX;
+          fb.dir = 1;
+        } else {
+          fb.x = nextX;
+        }
       }
       fb.y = getFloorY(fl, fb.x);
 
