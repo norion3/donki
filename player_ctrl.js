@@ -1,10 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.18 (Clear/Collapse Hazard Cleanup & Unified Rivet Hole Visual Open - Phase 3)
+ * @version v1.19 (Immediate Open of Pending Rivet Plugs on 100m Collapse - Phase 3)
  * @changes
- *   - world.js から openRivetHoleVisual および clearHazardsOnStageClear をインポート
- *   - triggerStageClear() で clearHazardsOnStageClear(false)、triggerRivetCollapseClear() で clearHazardsOnStageClear(true) を呼び出し、クリア・100m 崩落時の空中残存オブジェクトを完全根絶
- *   - updateRivetHoleDelays() の 24Hz 点滅上書きを削除して world.js（28Hz＋ガタつき）へ一本化し、穴開放時に openRivetHoleVisual(r) を呼び出すよう修正
+ *   - triggerRivetCollapseClear() にて triggerCenterFloorCollapseVisual() の直前に遅延崩落中の杭プラグ（r.pulled && r.holeOpen === false）を即時開放（r.holeOpen = true / r.holeDelay = 0 / openRivetHoleVisual(r)）し、100m 崩落中の点滅残存を根絶
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
  */
@@ -636,6 +634,17 @@ export function triggerRivetCollapseClear() {
   healPlayerOnLoopClear();
 
   sound.playClear(true, 0.16);
+
+  // 遅延崩落中の杭プラグ（7本目抜去から 0.48s 未満で 8本目抜去時）を即時開放し崩落中の点滅残存を根絶
+  for (let i = 0; i < entities.rivets.length; i++) {
+    const r = entities.rivets[i];
+    if (r && r.pulled && r.holeOpen === false) {
+      r.holeOpen = true;
+      r.holeDelay = 0;
+      openRivetHoleVisual(r);
+    }
+  }
+
   triggerCenterFloorCollapseVisual();
   clearHazardsOnStageClear(true);
 

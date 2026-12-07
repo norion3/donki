@@ -1,9 +1,10 @@
 /**
  * input.js
- * @version v1.4 (Jog Deadzone Tuning & 3-Step Tight Leash Radius Calibration - Phase 6)
+ * @version v1.5 (Fixed-Center Jog with Stateless GPU Soft-Follow, Zero-Reflow Retouch & Ghost-Touch Self-Healing - Phase 2)
  * @changes
- *   - JOG_DEADZONE_PX を 4.0 → 3.5 へ微調整し、微操作の初動反応性を向上
- *   - refreshInputRects() を rawMaxRadius → effectiveRadius → visualMaxRadius = Math.min(rawMaxRadius, effectiveRadius + 4.0) の 3 段階計算へ修正し、ジョグ Leash の空走りを解消
+ *   - 仮想ジョグを固定中心ベース＋ステートレス GPU transform ソフト追従方式（JOG_DEADZONE_PX = 4.0・JOG_EFFECTIVE_MAX_PX = 28.0・JOG_SOFT_FOLLOW_MAX_PX = 12.0）へ変更し、再タッチ時の初動引っかかり・画面左端詰まり・原点ドリフトを解消
+ *   - refreshInputRects() へ現在の追従シフト量（jogShiftX / jogShiftY）の逆補正による固定中心算出を追加し、beginJogAt() の毎タッチ同期リフローをキャッシュ未初期化時のみへ撤廃
+ *   - ジョグ・ジャンプ・パンチ全 3 系統の touchstart へ、追跡中 ID が e.touches に存在しない場合に自動解放して新規タッチを受理する幽霊タッチ ID 自己修復ガードを追加
  *
  * Tier 4 入力モジュール：iOS WebKit 最適化マルチタッチ入力・ジェスチャー遮断・安全キャンセル制御
  */
@@ -23,13 +24,12 @@ import {
  * 1. 定数・内部ステート・Rect キャッシュ（ドラッグ中リフロー撲滅：第7章 7.4）
  * ========================================================================== */
 
-/** 仮想ジョグの円形デッドゾーン（px）・軸別クロストークデッドゾーン・コンパクト有効ストローク */
-const JOG_DEADZONE_PX = 3.5;
+/** 仮想ジョグの円形デッドゾーン（px）・軸別クロストークデッドゾーン・有効ストローク・GPU ソフト追従上限 */
+const JOG_DEADZONE_PX = 4.0;
 const JOG_AXIS_DEADZONE = 0.14;
-const JOG_EFFECTIVE_MAX_PX = 26.0;
+const JOG_EFFECTIVE_MAX_PX = 28.0;
 const JOG_EFFECTIVE_RATIO = 0.70;
-const JOG_EDGE_MIN_PX = 16.0;
-const JOG_EDGE_RIGHT_MARGIN_PX = 28.0;
+const JOG_SOFT_FOLLOW_MAX_PX = 12.0;
 
 /** タッチ直後のゴーストマウスイベント遮断窓（ms） */
 const GHOST_MOUSE_GUARD_MS = 550;
@@ -48,22 +48,24 @@ let jumpMouseActive = false;
 let punchTouchId = null;
 let punchMouseActive = false;
 
-/** 仮想ジョグの現在出力・フローティング原点 */
-let jogOriginX = 0;
-let jogOriginY = 0;
+/** 仮想ジョグの現在出力・GPU ソフト追従シフト量 */
+let jogShiftX = 0;
+let jogShiftY = 0;
 let jogMoveX = 0;
 let jogMoveY = 0;
 
-/** getBoundingClientRect() キャッシュ（リサイズ時およびドラッグ開始時のみ更新） */
+/** getBoundingClientRect() キャッシュ（リサイズ時および未初期化時のみ更新・毎タッチ同期リフロー撤廃） */
 const jogRectCache = {
   left: 0,
   top: 0,
-  width: 144,
-  height: 112,
-  baseSize: 98,
-  knobSize: 42,
-  visualMaxRadius: 30,
-  effectiveRadius: 26,
+  width: 152,
+  height: 140,
+  baseCenterX: 76,
+  baseCenterY: 72,
+  baseSize: 106,
+  knobSize: 46,
+  visualMaxRadius: 32,
+  effectiveRadius: 28,
   valid: false
 };
 
@@ -143,12 +145,12 @@ function syncDirectionalInput() {
 }
 
 /* ============================================================================
- * 3. getBoundingClientRect() キャッシュ更新（第7章 7.4 厳守）
+ * 3. getBoundingClientRect() キャッシュ更新（追従シフト逆補正付・第7章 7.4 厳守）
  * ========================================================================== */
 
 /**
- * 仮想ジョグ領域の座標・半径キャッシュを更新する
- * ※リサイズ時（updateLayout 完了後）およびジョグ開始時のみ呼び出し、move 中は一切呼ばない
+ * 仮想ジョグ領域の固定中心座標・半径キャッシュを更新する
+ * ※リサイズ時（updateLayout 完了後）およびキャッシュ未初期化時のみ呼び出し、move 中および通常タッチ開始時は一切呼ばない
  */
 export function refreshInputRects() {
   const zone = uiRefs.jogZone;
@@ -160,9 +162,17 @@ export function refreshInputRects() {
   const rect = zone.getBoundingClientRect();
   const baseEl = uiRefs.jogBase;
   const knobEl = uiRefs.jogKnob;
+  const baseRect = baseEl ? baseEl.getBoundingClientRect() : null;
 
-  const baseSize = (baseEl && baseEl.offsetWidth > 0) ? baseEl.offsetWidth : 98;
-  const knobSize = (knobEl && knobEl.offsetWidth > 0) ? knobEl.offsetWidth : 42;
+  const left = safeFinite(rect.left, 0);
+  const top = safeFinite(rect.top, 0);
+  const width = Math.max(60, safeFinite(rect.width, 152));
+  const height = Math.max(60, safeFinite(rect.height, 140));
+
+  const baseSize = (baseEl && baseEl.offsetWidth > 0)
+    ? baseEl.offsetWidth
+    : (baseRect && baseRect.width > 0 ? baseRect.width : 106);
+  const knobSize = (knobEl && knobEl.offsetWidth > 0) ? knobEl.offsetWidth : 46;
   const rawMaxRadius = Math.max(24, (baseSize - knobSize) * 0.5 + 11);
   const effectiveRadius = Math.max(
     JOG_DEADZONE_PX + 8,
@@ -170,10 +180,21 @@ export function refreshInputRects() {
   );
   const visualMaxRadius = Math.min(rawMaxRadius, effectiveRadius + 4.0);
 
-  jogRectCache.left = safeFinite(rect.left, 0);
-  jogRectCache.top = safeFinite(rect.top, 0);
-  jogRectCache.width = Math.max(60, safeFinite(rect.width, 144));
-  jogRectCache.height = Math.max(60, safeFinite(rect.height, 112));
+  // ドラッグ中のリサイズでも固定中心がズレないよう現在の追従シフト量 (jogShiftX, jogShiftY) を逆補正
+  const hasBaseRect = Boolean(baseRect && baseRect.width > 0 && baseRect.height > 0);
+  const baseCenterX = hasBaseRect
+    ? safeFinite(baseRect.left + baseRect.width * 0.5 - jogShiftX, left + width * 0.5)
+    : left + width * 0.5;
+  const baseCenterY = hasBaseRect
+    ? safeFinite(baseRect.top + baseRect.height * 0.5 - jogShiftY, top + height * 0.5)
+    : top + height * 0.5;
+
+  jogRectCache.left = left;
+  jogRectCache.top = top;
+  jogRectCache.width = width;
+  jogRectCache.height = height;
+  jogRectCache.baseCenterX = baseCenterX;
+  jogRectCache.baseCenterY = baseCenterY;
   jogRectCache.baseSize = baseSize;
   jogRectCache.knobSize = knobSize;
   jogRectCache.visualMaxRadius = visualMaxRadius;
@@ -182,16 +203,17 @@ export function refreshInputRects() {
 }
 
 /* ============================================================================
- * 4. 仮想ジョグ操作（開始・移動・終了・安全キャンセル）
+ * 4. 仮想ジョグ操作（固定中心ベース＋ステートレス GPU ソフト追従・安全キャンセル）
  * ========================================================================== */
 
 /**
- * ジョグの見た目（ベース位置・ノブ位置・4方向ドット）を CSS 基準のニュートラル位置へ戻す
+ * ジョグの見た目（ベース追従シフト・ノブ位置・4方向ドット）を CSS 基準のニュートラル位置へ戻す
  */
 function resetJogVisual() {
+  jogShiftX = 0;
+  jogShiftY = 0;
   if (uiRefs.jogBase) {
-    uiRefs.jogBase.style.left = '';
-    uiRefs.jogBase.style.top = '';
+    uiRefs.jogBase.style.transform = 'translate(-50%, -50%)';
   }
   if (uiRefs.jogKnob) {
     uiRefs.jogKnob.style.transform = 'translate(-50%, -50%)';
@@ -200,66 +222,50 @@ function resetJogVisual() {
 }
 
 /**
- * 論理原点と視覚ベース位置を最小外枠余白＋上端はみ出し防止＋右端ユーティリティ絶縁上限で完全同期設定する
- * @param {number} rawLocalX
- * @param {number} rawLocalY
- */
-function applySyncedJogOrigin(rawLocalX, rawLocalY) {
-  const minLocalX = Math.min(JOG_EDGE_MIN_PX, jogRectCache.width * 0.5);
-  const maxLocalX = Math.max(minLocalX, jogRectCache.width - JOG_EDGE_RIGHT_MARGIN_PX);
-  const minLocalY = Math.min(
-    Math.max(JOG_EDGE_MIN_PX, jogRectCache.baseSize * 0.42),
-    jogRectCache.height * 0.5
-  );
-  const maxLocalY = Math.max(minLocalY, jogRectCache.height - JOG_EDGE_MIN_PX);
-
-  const localX = clamp(safeFinite(rawLocalX, jogRectCache.width * 0.5), minLocalX, maxLocalX);
-  const localY = clamp(safeFinite(rawLocalY, jogRectCache.height * 0.5), minLocalY, maxLocalY);
-
-  jogOriginX = jogRectCache.left + localX;
-  jogOriginY = jogRectCache.top + localY;
-
-  if (uiRefs.jogBase) {
-    const rlx = Math.round(localX * 10) / 10;
-    const rly = Math.round(localY * 10) / 10;
-    uiRefs.jogBase.style.left = `${rlx}px`;
-    uiRefs.jogBase.style.top = `${rly}px`;
-  }
-}
-
-/**
- * ポインタ座標から同期Leash・円形デッドゾーン・完全リニア・正方形連続写像・軸別デッドゾーンを計算適用（リフローゼロ）
+ * 固定中心基準で方向・強度およびステートレス GPU transform ソフト追従（±12px）を計算適用（リフローゼロ）
  * @param {number} clientX
  * @param {number} clientY
  */
 function updateJogFromClientPoint(clientX, clientY) {
   const visualMaxRadius = jogRectCache.visualMaxRadius;
   const effectiveRadius = jogRectCache.effectiveRadius;
-  const safeClientX = safeFinite(clientX, jogOriginX);
-  const safeClientY = safeFinite(clientY, jogOriginY);
+  const centerX = jogRectCache.baseCenterX;
+  const centerY = jogRectCache.baseCenterY;
+  const safeClientX = safeFinite(clientX, centerX);
+  const safeClientY = safeFinite(clientY, centerY);
 
-  let dx = safeClientX - jogOriginX;
-  let dy = safeClientY - jogOriginY;
-  let dist = Math.hypot(dx, dy);
+  const dx = safeClientX - centerX;
+  const dy = safeClientY - centerY;
+  const dist = Math.hypot(dx, dy);
 
-  // 視覚最大半径より外側へ大きく振った場合：論理原点と視覚ベースを同期 Leash 追従
+  // ステートレス GPU ソフト追従：visualMaxRadius を超えた分だけ最大 ±12px までベースを滑らか追従（原点ドリフト 0）
   if (dist > visualMaxRadius && dist > 0.0001) {
     const excess = dist - visualMaxRadius;
-    const invDistLeash = 1 / dist;
-    const nextOriginX = jogOriginX + dx * invDistLeash * excess;
-    const nextOriginY = jogOriginY + dy * invDistLeash * excess;
-    applySyncedJogOrigin(nextOriginX - jogRectCache.left, nextOriginY - jogRectCache.top);
-
-    dx = safeClientX - jogOriginX;
-    dy = safeClientY - jogOriginY;
-    dist = Math.hypot(dx, dy);
+    const shiftDist = Math.min(JOG_SOFT_FOLLOW_MAX_PX, excess);
+    const invDistShift = 1 / dist;
+    jogShiftX = dx * invDistShift * shiftDist;
+    jogShiftY = dy * invDistShift * shiftDist;
+  } else {
+    jogShiftX = 0;
+    jogShiftY = 0;
   }
 
-  // ノブの視覚位置を visualMaxRadius 内へクランプ描画
-  let knobDx = dx;
-  let knobDy = dy;
-  if (dist > visualMaxRadius && dist > 0.0001) {
-    const scale = visualMaxRadius / dist;
+  if (uiRefs.jogBase) {
+    if (jogShiftX === 0 && jogShiftY === 0) {
+      uiRefs.jogBase.style.transform = 'translate(-50%, -50%)';
+    } else {
+      const rsx = Math.round(jogShiftX * 10) / 10;
+      const rsy = Math.round(jogShiftY * 10) / 10;
+      uiRefs.jogBase.style.transform = `translate(calc(-50% + ${rsx}px), calc(-50% + ${rsy}px))`;
+    }
+  }
+
+  // ノブの視覚位置（ベース中心からの相対座標を visualMaxRadius 内へクランプ描画）
+  let knobDx = dx - jogShiftX;
+  let knobDy = dy - jogShiftY;
+  const knobDist = Math.hypot(knobDx, knobDy);
+  if (knobDist > visualMaxRadius && knobDist > 0.0001) {
+    const scale = visualMaxRadius / knobDist;
     knobDx *= scale;
     knobDy *= scale;
   }
@@ -270,7 +276,7 @@ function updateJogFromClientPoint(clientX, clientY) {
     uiRefs.jogKnob.style.transform = `translate(calc(-50% + ${rdx}px), calc(-50% + ${rdy}px))`;
   }
 
-  // 厳格計算順序：①円形デッドゾーン(3.5px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算
+  // 厳格計算順序：①円形デッドゾーン(4.0px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算
   if (dist <= JOG_DEADZONE_PX) {
     jogMoveX = 0;
     jogMoveY = 0;
@@ -297,16 +303,16 @@ function updateJogFromClientPoint(clientX, clientY) {
 }
 
 /**
- * フローティング仮想ジョグの開始処理（開始時のみ Rect キャッシュ最新化・論理原点＆視覚ベース完全同期）
+ * 固定中心ベース仮想ジョグの開始処理（キャッシュ未初期化時のみ計測・触れた瞬間 0ms で方向反映）
  * @param {number} clientX
  * @param {number} clientY
  */
 function beginJogAt(clientX, clientY) {
-  refreshInputRects();
-  const safeClientX = safeFinite(clientX, jogRectCache.left + jogRectCache.width * 0.5);
-  const safeClientY = safeFinite(clientY, jogRectCache.top + jogRectCache.height * 0.5);
-
-  applySyncedJogOrigin(safeClientX - jogRectCache.left, safeClientY - jogRectCache.top);
+  if (!jogRectCache.valid) {
+    refreshInputRects();
+  }
+  const safeClientX = safeFinite(clientX, jogRectCache.baseCenterX);
+  const safeClientY = safeFinite(clientY, jogRectCache.baseCenterY);
   updateJogFromClientPoint(safeClientX, safeClientY);
 }
 
@@ -467,7 +473,7 @@ function findTouchById(touchList, id) {
 }
 
 /**
- * 仮想ジョグ（#jog-zone）へ単一指追跡タッチ＆マウスイベントをバインド
+ * 仮想ジョグ（#jog-zone）へ単一指追跡タッチ＆マウスイベントをバインド（幽霊タッチ ID 自己修復付）
  */
 function bindJogControls() {
   const zone = uiRefs.jogZone;
@@ -479,8 +485,11 @@ function bindJogControls() {
     e.stopPropagation();
 
     if (!canAcceptGameplayInput()) return;
-    // 単一操作指追跡：既に指を追跡中なら 2本目の指を遮断
-    if (jogTouchId !== null) return;
+    // 単一操作指追跡＋幽霊タッチ ID 自己修復（画面上に存在しない ID は自動解放して新規タッチを受理）
+    if (jogTouchId !== null) {
+      if (findTouchById(e.touches, jogTouchId)) return;
+      cancelJog();
+    }
     if (!e.changedTouches || e.changedTouches.length === 0) return;
 
     const t = e.changedTouches[0];
@@ -543,7 +552,7 @@ function bindJogControls() {
 }
 
 /**
- * ジャンプ＆パンチボタンへ独立指IDマルチタッチ＆マウスイベントをバインド
+ * ジャンプ＆パンチボタンへ独立指IDマルチタッチ＆マウスイベントをバインド（幽霊タッチ ID 自己修復付）
  */
 function bindActionButtons() {
   const btnJump = uiRefs.btnJump;
@@ -555,7 +564,11 @@ function bindActionButtons() {
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
       if (!canAcceptGameplayInput()) return;
-      if (jumpTouchId !== null || !e.changedTouches || e.changedTouches.length === 0) return;
+      if (jumpTouchId !== null) {
+        if (findTouchById(e.touches, jumpTouchId)) return;
+        cancelJump();
+      }
+      if (!e.changedTouches || e.changedTouches.length === 0) return;
       jumpTouchId = e.changedTouches[0].identifier;
       pressJump();
     }, { passive: false });
@@ -593,7 +606,11 @@ function bindActionButtons() {
       if (e.cancelable) e.preventDefault();
       e.stopPropagation();
       if (!canAcceptGameplayInput()) return;
-      if (punchTouchId !== null || !e.changedTouches || e.changedTouches.length === 0) return;
+      if (punchTouchId !== null) {
+        if (findTouchById(e.touches, punchTouchId)) return;
+        cancelPunch();
+      }
+      if (!e.changedTouches || e.changedTouches.length === 0) return;
       punchTouchId = e.changedTouches[0].identifier;
       pressPunch();
     }, { passive: false });

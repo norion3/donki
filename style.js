@@ -1,9 +1,9 @@
 /**
  * style.js
- * @version v1.12 (Game Over Stage Sub-Label & Initial Sound Button Hint Pulse - Phase 9)
+ * @version v1.13 (Larger Virtual Jog, Extended Bottom/Left Touch Margin & Center Dot - Phase 1)
  * @changes
- *   - GAME OVER カード内 SCORE 下の到達ステージ 1 行表示用スタイル .modal-stage-sub を追加
- *   - 音量ボタンの初回さりげない脈動案内用 #btn-sound.is-hint-pulse および @keyframes rtdkSoundHintPulse（1.35s × 3 回・淡いシアン呼吸脈動）を追加
+ *   - #jog-zone の上端位置（カメラ占有帯 botOccPx）を全サイズ帯で 0.0px 完全固定したまま、仮想ジョグを大型化（標準 106/46px・SE 98/42px・Pro Max 112/48px・低高 86/38px）し、下側・左側のタッチ空振り余白を拡張（#btn-debug と全画面幅で完全絶縁）
+ *   - #jog-base へ GPU 追従最適化の will-change: transform と、再タッチ時の中心目安となる極小半透明中心ドット（#jog-base::before・4px）を追加
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -769,13 +769,13 @@ html, body {
   pointer-events: none;
 }
 
-/* 左手エリア：ホームバー侵入ゼロ（margin-bottom: 0）・上側透明反応域 +18px 拡張・右手ボタン高さ一致 */
+/* 左手エリア：上端位置 0.0px 完全固定・下側/左側空振り余白拡張・#btn-debug と完全絶縁 */
 #jog-zone {
   position: relative;
-  width: 146px;
-  height: calc(var(--deck-height) + 18px);
-  margin-left: 3px;
-  margin-bottom: 0;
+  width: 152px;
+  height: calc(var(--deck-height) + 28px);
+  margin-left: 0;
+  margin-bottom: -10px;
   flex-shrink: 0;
   pointer-events: auto;
   touch-action: none;
@@ -784,14 +784,29 @@ html, body {
 #jog-base {
   position: absolute;
   left: 50%;
-  top: calc(50% + 12px);
-  width: 96px;
-  height: 96px;
+  top: calc(50% + 2px);
+  width: 106px;
+  height: 106px;
   border-radius: 9999px;
   transform: translate(-50%, -50%);
   background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.12), rgba(15, 23, 42, 0.48));
   border: 1.5px solid rgba(255, 255, 255, 0.24);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 0 14px rgba(56, 189, 248, 0.12);
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* 再タッチ時の中心目安となる極小半透明中心ドット（4px） */
+#jog-base::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background-color: rgba(255, 255, 255, 0.24);
   pointer-events: none;
 }
 
@@ -799,8 +814,8 @@ html, body {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   border-radius: 9999px;
   transform: translate(-50%, -50%);
   background: radial-gradient(circle at 32% 30%, rgba(248, 250, 252, 0.92), rgba(148, 163, 184, 0.86) 68%, rgba(71, 85, 105, 0.92));
@@ -1355,21 +1370,21 @@ html, body {
   }
 
   #jog-zone {
-    width: 136px;
-    height: calc(var(--deck-height) + 18px);
-    margin-left: 2px;
-    margin-bottom: 0;
+    width: 146px;
+    height: calc(var(--deck-height) + 24px);
+    margin-left: 0;
+    margin-bottom: -6px;
   }
 
   #jog-base {
-    top: calc(50% + 10px);
-    width: 90px;
-    height: 90px;
+    top: calc(50% + 3px);
+    width: 98px;
+    height: 98px;
   }
 
   #jog-knob {
-    width: 38px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
   }
 
   #right-controls {
@@ -1393,13 +1408,21 @@ html, body {
 
 @media (min-width: 420px) {
   #jog-zone {
-    width: 152px;
-    margin-left: 4px;
+    width: 162px;
+    height: calc(var(--deck-height) + 28px);
+    margin-left: 0;
+    margin-bottom: -10px;
   }
 
   #jog-base {
-    width: 100px;
-    height: 100px;
+    top: calc(50% + 2px);
+    width: 112px;
+    height: 112px;
+  }
+
+  #jog-knob {
+    width: 48px;
+    height: 48px;
   }
 
   #right-controls {
@@ -1427,21 +1450,21 @@ html, body {
   }
 
   #jog-zone {
-    width: 126px;
-    height: calc(var(--deck-height) + 14px);
-    margin-left: 2px;
-    margin-bottom: 0;
+    width: 134px;
+    height: calc(var(--deck-height) + 18px);
+    margin-left: 0;
+    margin-bottom: -4px;
   }
 
   #jog-base {
-    top: calc(50% + 8px);
-    width: 80px;
-    height: 80px;
+    top: calc(50% + 2px);
+    width: 86px;
+    height: 86px;
   }
 
   #jog-knob {
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
   }
 
   #right-controls {
