@@ -1,10 +1,8 @@
 /**
  * entity.js
- * @version v1.13 (Unified Spiky Stun Grace, High-Volt Magenta VFX & Rivet Hole Trap Escape - Phase 4)
+ * @version v1.14 (75m Narrow Mid-Island Enemy Patrol Margin Calibration - Phase 2)
  * @changes
- *   - updateEnemies() のトゲ敵 1 発目ひるみ中における接触猶予を en.stunTimer > 0.25 → en.stunTimer > 0（0.45s 全体）へ統一
- *   - updateConveyorsAndCans() の 50m 高圧缶における粉砕・弾かれパーティクル色を 0xe879f9、弾かれ文字 HARD! のトーンを 'rose' へ同期
- *   - 開いた杭穴内部の判定ヘルパー findPulledRivetHoleAt(floorIdx, x) を追加し、updateEnemies() および updateFireballs() で穴開通瞬間に真上に居た個体を近い外側へ自然脱出させて高速反転固着を根絶
+ *   - updateEnemies() の巡回端余白を patrolMargin = (fl.xMax - fl.xMin <= 2.0) ? 0.36 : 0.55 へ調整し、75m の狭い中島（幅 1.50u）でもはしご上端（x = +0.45）から最大 0.84u の安全な登り切り猶予を確保（他面・他フロア影響 0%）
  *
  * Tier 3 業務モジュール：全4ステージのギミック・敵・アイテム・制限時間の統合更新（ボスAIは boss_ai.js、台詞演出は presentation.js へ委譲）
  */
@@ -1034,8 +1032,9 @@ function updateEnemies(dt, stageDef, diff, punchBox) {
     const fl = stageDef.floors[en.floorIdx];
     if (!fl) continue;
 
-    let minPatrolX = fl.xMin + 0.55;
-    const maxPatrolX = fl.xMax - 0.55;
+    const patrolMargin = (fl.xMax - fl.xMin <= 2.0) ? 0.36 : 0.55;
+    let minPatrolX = fl.xMin + patrolMargin;
+    const maxPatrolX = fl.xMax - patrolMargin;
     if (stageDef.boss && stageDef.boss.floorIdx === en.floorIdx && typeof stageDef.boss.hurtMinX === 'number') {
       minPatrolX = Math.max(minPatrolX, stageDef.boss.hurtMinX + 0.45);
     }

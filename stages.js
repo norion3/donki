@@ -1,9 +1,9 @@
 /**
  * stages.js
- * @version v1.9 (Stage 1 & Stage 4 Enemy Type Distribution Tuning - Phase 2)
+ * @version v1.10 (75m Mid-Island Walker Placement & Mid-Ladder Clearance Adjustment - Phase 1)
  * @changes
- *   - 25m（STAGE_25M）の 4F 敵（floorIdx: 3, x: -1.4）を spiky（speed: 1.40）から walker（speed: 1.50）へ変更し、1 面は 5F でトゲ敵が初登場する構成へ調整
- *   - 100m（STAGE_100M）の 2F 右へトゲ敵 { floorIdx: 1, x: 2.95, type: 'spiky', speed: 1.25, dir: -1 } を追加し、最終決戦面の 2F 攻略＆杭穴隔離の戦略性を強化
+ *   - 75m（STAGE_75M）の中島 2→3 はしごを x: 0.36 → 0.45 へ微調整し、中島 3 登り切り時の安全クリアランスを確保
+ *   - 75m（STAGE_75M）の enemies へ中島 1（floorIdx: 2, x: 0.15, type: 'walker', speed: 0.85, dir: -1）および中島 3（floorIdx: 4, x: -0.20, type: 'walker', speed: 0.90, dir: 1）を追加
  *
  * Tier 1 基盤モジュール：全4ステージの静的構造データと純粋数学ベースの地形・ギミック参照ヘルパー
  */
@@ -416,9 +416,9 @@ const STAGE_75M = finalizeStageDef({
   ladders: [
     // 左島連絡はしご
     { x: -4.05, fromFloor: 0, toFloor: 1 },
-    // 中央島はしご塔（±0.36 ジグザグ配置）
+    // 中央島はしご塔（ジグザグ配置・中島 2→3 は +0.45 へ寄せて登り切り安全猶予を確保）
     { x: -0.36, fromFloor: 2, toFloor: 3 },
-    { x:  0.36, fromFloor: 3, toFloor: 4 },
+    { x:  0.45, fromFloor: 3, toFloor: 4 },
     // 右島連続はしご塔（右島1→2→3→4→5F：ジャッキ落下端 5.05 と 0.80u 分離した完全ジグザグ配置）
     { x:  3.25, fromFloor: 5, toFloor: 6 },
     { x:  4.25, fromFloor: 6, toFloor: 7 },
@@ -470,8 +470,10 @@ const STAGE_75M = finalizeStageDef({
   barrelStack: [],
   heroine: { floorIdx: 10, x: 2.85, goalRadius: 1.05, clearPlayerX: 1.85, clearFriendX: 2.95 },
   enemies: [
-    { floorIdx: 1, x: -3.6, type: 'walker', speed: 1.05, dir: -1 },
-    { floorIdx: 7, x:  4.0, type: 'walker', speed: 1.00, dir: -1 }
+    { floorIdx: 1, x: -3.6,  type: 'walker', speed: 1.05, dir: -1 },
+    { floorIdx: 2, x:  0.15, type: 'walker', speed: 0.85, dir: -1 },
+    { floorIdx: 4, x: -0.20, type: 'walker', speed: 0.90, dir:  1 },
+    { floorIdx: 7, x:  4.0,  type: 'walker', speed: 1.00, dir: -1 }
   ],
   crates: [
     { floorIdx: 9, x: -1.40, hasBattery: false },
