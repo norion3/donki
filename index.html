@@ -1,11 +1,17 @@
 <!--
  * index.html
- * @version v1.0 (GitHub Pages Direct Preview Loader - Phase 15)
+ * @version v1.1 (Dev Branch Query Loader for Browser Verification)
  * @changes
- *   - GitHub Pages 公開URL (https://norion3.github.io/donki/) を基準とする <base href> および完全絶対URLの ESModule 動的 import() を実装
- *   - iPhone専用 viewport (user-scalable=no, viewport-fit=cover) および白フラッシュ防止・iOS WebKit完全マスクインラインCSS（input/textarea例外付）を実装
- *   - main.js の dismissLoaderSplash() と連動する初期ローディングスピナー (#loader-screen) を実装
- *   - 5分（300秒）キャッシュバスター付き起動および import() 失敗時の再読み込みUIを実装（iframe不使用・backdrop-filter不使用）
+ *   - URLクエリ ?branch=<ブランチ名またはコミットSHA> 指定時のみ、jsDelivr経由で指定ブランチの main.js を読み込む開発検証モードを追加（未指定時は従来どおり本番配信）
+ *   - ブランチ指定は英数字・ドット・ハイフン・アンダースコア・スラッシュのみ許可し、不正値は本番へフォールバック（任意URL注入防止）
+ *   - 開発検証モードでは読み込みステータスにブランチ名を表示し、キャッシュバスターを即時値へ切替（最終確認はコミットSHA指定を推奨）
+ *   - 上記およびヘッダー来歴以外の <base>・viewport・iOS WebKit完全マスク・白フラッシュ防止・エラー時再読み込みUIは v1.0 のまま維持（アセットは constants.js の ASSET_BASE_URL 経由で本番から読まれるため開発版でも不変）
+ *
+ * @history
+ *   - v1.0 (Phase 15): GitHub Pages 公開URL (https://norion3.github.io/donki/) を基準とする <base href> および完全絶対URLの ESModule 動的 import() を実装
+ *   - v1.0: iPhone専用 viewport (user-scalable=no, viewport-fit=cover) および白フラッシュ防止・iOS WebKit完全マスクインラインCSS（input/textarea例外付）を実装
+ *   - v1.0: main.js の dismissLoaderSplash() と連動する初期ローディングスピナー (#loader-screen) を実装
+ *   - v1.0: 5分（300秒）キャッシュバスター付き起動および import() 失敗時の再読み込みUIを実装（iframe不使用・backdrop-filter不使用）
  -->
 <!doctype html>
 <html lang="ja">
@@ -136,12 +142,24 @@
   </div>
 
   <script type="module">
-    const BASE_URL = 'https://norion3.github.io/donki/';
-    const cacheBuster = Math.floor(Date.now() / 300000);
+    const PROD_BASE_URL = 'https://norion3.github.io/donki/';
+    const DEV_CDN_BASE = 'https://cdn.jsdelivr.net/gh/norion3/donki@';
+    const branchParam = new URLSearchParams(window.location.search).get('branch') || '';
+    const isValidBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(branchParam)
+      && !branchParam.includes('..')
+      && !branchParam.includes('//')
+      && !branchParam.endsWith('/')
+      && !branchParam.endsWith('.');
+    const devBranch = isValidBranch ? branchParam : '';
+    const BASE_URL = devBranch ? `${DEV_CDN_BASE}${devBranch}/` : PROD_BASE_URL;
+    const cacheBuster = devBranch ? Date.now() : Math.floor(Date.now() / 300000);
     const entryUrl = `${BASE_URL}main.js?v=${cacheBuster}`;
 
     const spinnerEl = document.getElementById('loader-spinner');
     const statusEl = document.getElementById('loader-status');
+    if (devBranch && statusEl) {
+      statusEl.textContent = `開発版 ${devBranch} を読み込み中...`;
+    }
     const errorBoxEl = document.getElementById('loader-error-box');
     const errorMsgEl = document.getElementById('loader-error-msg');
     const reloadBtnEl = document.getElementById('loader-reload-btn');
