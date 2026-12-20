@@ -1,9 +1,10 @@
 /**
  * style.js
- * @version v1.13 (Larger Virtual Jog, Extended Bottom/Left Touch Margin & Center Dot - Phase 1)
+ * @version v1.14 (Jog Center Shift Right & Wider Touch Zone - Phase 1)
  * @changes
- *   - #jog-zone の上端位置（カメラ占有帯 botOccPx）を全サイズ帯で 0.0px 完全固定したまま、仮想ジョグを大型化（標準 106/46px・SE 98/42px・Pro Max 112/48px・低高 86/38px）し、下側・左側のタッチ空振り余白を拡張（#btn-debug と全画面幅で完全絶縁）
- *   - #jog-base へ GPU 追従最適化の will-change: transform と、再タッチ時の中心目安となる極小半透明中心ドット（#jog-base::before・4px）を追加
+ *   - 仮想ジョグ中心を右へ移動し（標準帯: 左端から 76px → 96px）、左全倒し時の指位置を左端から 48px → 68px へ離して、押し過ぎで親指が画面端から滑り落ちる問題を緩和。全4サイズ帯で中心を右へ寄せ（SE 73→90px・Pro Max 81→102px・低高 67→87px）、下方向の押し過ぎ余裕も +4px 確保
+ *   - #jog-zone 受付幅を拡張（標準 152→176px・SE 146→160px・Pro Max 162→186px・低高 134→154px）。ゾーン上端は全帯で不変のためカメラ占有帯 botOccPx への影響なし。入力中心は #jog-base 実測 rect から算出されるため input.js は無変更で、写像・速度感は不変
+ *   - ジョグ配置を CSS カスタムプロパティ --jog-zone-w / --jog-center-x / --jog-center-y へ定数化し、実機感触で数px単位の微調整ができる形にした
  *
  * Tier 4 UIモジュール：外部CSSフレームワーク非依存の自己完結スタイルシート注入
  */
@@ -28,6 +29,10 @@ const APP_CSS = `
   --safe-bottom: max(20px, env(safe-area-inset-bottom, 0px));
   --hud-height: 30px;
   --deck-height: 112px;
+  /* 仮想ジョグ配置（実機感触で微調整可）: --jog-center-x は画面左端からベース中心までの距離、--jog-center-y はゾーン縦中心からのオフセット（負値で上方向） */
+  --jog-zone-w: 176px;
+  --jog-center-x: 96px;
+  --jog-center-y: -2px;
   --accent-amber: #fbbf24;
   --accent-orange: #f97316;
   --accent-cyan: #38bdf8;
@@ -769,10 +774,10 @@ html, body {
   pointer-events: none;
 }
 
-/* 左手エリア：上端位置 0.0px 完全固定・下側/左側空振り余白拡張・#btn-debug と完全絶縁 */
+/* 左手エリア：上端位置 0.0px 完全固定・中心を右へ寄せて左端押し過ぎの滑り落ちを緩和・受付幅拡張 */
 #jog-zone {
   position: relative;
-  width: 152px;
+  width: var(--jog-zone-w);
   height: calc(var(--deck-height) + 28px);
   margin-left: 0;
   margin-bottom: -10px;
@@ -783,8 +788,8 @@ html, body {
 
 #jog-base {
   position: absolute;
-  left: 50%;
-  top: calc(50% + 2px);
+  left: var(--jog-center-x);
+  top: calc(50% + var(--jog-center-y));
   width: 106px;
   height: 106px;
   border-radius: 9999px;
@@ -1363,6 +1368,9 @@ html, body {
 @media (max-width: 380px) {
   :root {
     --deck-height: 98px;
+    --jog-zone-w: 160px;
+    --jog-center-x: 90px;
+    --jog-center-y: -1px;
   }
 
   .float-celebrate .celebrate-main {
@@ -1370,14 +1378,12 @@ html, body {
   }
 
   #jog-zone {
-    width: 146px;
     height: calc(var(--deck-height) + 24px);
     margin-left: 0;
     margin-bottom: -6px;
   }
 
   #jog-base {
-    top: calc(50% + 3px);
     width: 98px;
     height: 98px;
   }
@@ -1407,15 +1413,19 @@ html, body {
 }
 
 @media (min-width: 420px) {
+  :root {
+    --jog-zone-w: 186px;
+    --jog-center-x: 102px;
+    --jog-center-y: -2px;
+  }
+
   #jog-zone {
-    width: 162px;
     height: calc(var(--deck-height) + 28px);
     margin-left: 0;
     margin-bottom: -10px;
   }
 
   #jog-base {
-    top: calc(50% + 2px);
     width: 112px;
     height: 112px;
   }
@@ -1447,17 +1457,18 @@ html, body {
 @media (max-height: 560px) {
   :root {
     --deck-height: 88px;
+    --jog-zone-w: 154px;
+    --jog-center-x: 87px;
+    --jog-center-y: -2px;
   }
 
   #jog-zone {
-    width: 134px;
     height: calc(var(--deck-height) + 18px);
     margin-left: 0;
     margin-bottom: -4px;
   }
 
   #jog-base {
-    top: calc(50% + 2px);
     width: 86px;
     height: 86px;
   }
