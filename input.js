@@ -1,7 +1,8 @@
 /**
  * input.js
- * @version v1.7 (Asymmetric Snap Hysteresis: Easy Vertical Entry, Sticky Vertical Exit)
+ * @version v1.8 (Expanded Jog Accept Band: Vertical Touch Margin 30px, Display/Camera Untouched)
  * @changes
+ *   - 仮想ジョグ受付の上下展開（案B・受付分離）: #jog-zone の表示・実測 rect・botOccPx・カメラは一切変えず、タッチ受付判定だけを上下に広い「展開矩形」（上 +JOG_ACCEPT_EXPAND_UP_PX 15px／下 +JOG_ACCEPT_EXPAND_DOWN_PX 11px、帯別分岐なしの一元定数）へ分離した。標準帯で表示円外側マージンが上 15+15=30px・下 19+11=30px になり、真上・真下の表示外 +20/+30px タップでもジョグが開始する。展開矩形は refreshInputRects() でゾーン実測 rect から算出してキャッシュし、下端は画面下端から JOG_ACCEPT_SCREEN_BOTTOM_GAP_PX（10px）以上空けるようクランプする。開始判定は document キャプチャ段で、canAcceptGameplayInput() gate と他要素 target 除外（#utility-dock／#btn-debug／#debug-panel／#overlay-modal／button・[role="button"]・.action-btn 等）を通し、単一指追跡・幽霊タッチ ID 自己修復を含む既存の開始経路（beginJogAt）へ合流する。マウス経路も同一判定に揃えた。横方向の受付・ドラッグ中の追跡・入力写像は従来どおり（開始は touchstart／mousedown のみ）
  *   - 主軸切替ヒステリシスの非対称化: 横→縦の切替を θ < JOG_SNAP_BOUNDARY_DEG − JOG_SNAP_ENTER_Y_OFFSET_DEG（50° − 0° ＝ 50°、公称境界そのもの）へ寄せ、歩行中から斜め上 46〜50° へ倒しても縦主軸へ切り替わってはしごを掴めるようにした。縦→横の離脱は θ > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_EXIT_Y_OFFSET_DEG（50° + 5° ＝ 55°）のまま維持し、掴んだ後のブレ耐性は現行どおり。入り 50°／離脱 55° の 5° 帯が発振防止帯として働く。中立（主軸なし）からの判定は従来どおり θ ≤ 50° で縦。旧 JOG_SNAP_HYSTERESIS_DEG（±5° 対称）は廃止し、縦入りオフセット（JOG_SNAP_ENTER_Y_OFFSET_DEG）と横離脱オフセット（JOG_SNAP_EXIT_Y_OFFSET_DEG）を分離して実機で個別に微調整可能な形にした
  *   - 入力補正 A2 Phase 1: 仮想ジョグ出力段へ支配軸スナップ（垂直境界 50°・ヒステリシス ±5°、JOG_SNAP_BOUNDARY_DEG / JOG_SNAP_HYSTERESIS_DEG で調整可）を追加し、意図を上下左右の主軸へ確定させて副軸を 0 化。主軸の大きさ（倒し量＝速度）は現行写像のまま保持し、歩行速度・コンベア静止・空中制御のアナログ調整を維持。斜め漏れ（両軸同時出力の帯）を解消し、はしご吸着・しゃがみ・横離脱の意図判定を主軸へ一本化
  *   - ノブ表示へ副軸 35% 減衰（JOG_KNOB_SUB_AXIS_ATTEN）のソフト十字ガイドを追加。4 方向ドットはスナップ後値で純十字点灯（setJogDotsState は従来どおり）。主軸状態 jogPrimaryAxis はデッドゾーン・cancelJog・resetInputState で null 化
@@ -39,6 +40,12 @@ const JOG_SNAP_BOUNDARY_DEG = 50;
 const JOG_SNAP_ENTER_Y_OFFSET_DEG = 0;
 const JOG_SNAP_EXIT_Y_OFFSET_DEG = 5;
 const JOG_KNOB_SUB_AXIS_ATTEN = 0.35;
+
+/** 受付展開（案B）: 表示・占有計算は不変のままタッチ受付だけをゾーン上下へ広げる展開量（px）。標準帯で表示円外側マージンが上 30px（既存 15 + 15）・下 30px（既存 19 + 11）になる量を帯別分岐なしで一元定数化 */
+const JOG_ACCEPT_EXPAND_UP_PX = 15.0;
+const JOG_ACCEPT_EXPAND_DOWN_PX = 11.0;
+/** 展開矩形の下端は画面下端からこの px 以上空ける（ホームジェスチャ競合回避の下限） */
+const JOG_ACCEPT_SCREEN_BOTTOM_GAP_PX = 10.0;
 
 /** タッチ直後のゴーストマウスイベント遮断窓（ms） */
 const GHOST_MOUSE_GUARD_MS = 550;
@@ -78,6 +85,10 @@ const jogRectCache = {
   knobSize: 46,
   visualMaxRadius: 32,
   effectiveRadius: 28,
+  acceptLeft: 0,
+  acceptTop: 0,
+  acceptRight: 0,
+  acceptBottom: 0,
   valid: false
 };
 
@@ -211,6 +222,18 @@ export function refreshInputRects() {
   jogRectCache.knobSize = knobSize;
   jogRectCache.visualMaxRadius = visualMaxRadius;
   jogRectCache.effectiveRadius = effectiveRadius;
+
+  // 受付展開矩形（案B）: ゾーン実測 rect は不変のまま、受付判定専用に上下だけを展開量分広げる（横はゾーンと同一）。
+  // 下端は画面下端から JOG_ACCEPT_SCREEN_BOTTOM_GAP_PX 以上空ける位置でクランプし、ゾーン下端より上へは縮めない。
+  const zoneBottom = top + height;
+  const expandedBottom = zoneBottom + JOG_ACCEPT_EXPAND_DOWN_PX;
+  const viewportH = (typeof window !== 'undefined') ? safeFinite(window.innerHeight, 0) : 0;
+  const screenBottomLimit = viewportH > 0 ? viewportH - JOG_ACCEPT_SCREEN_BOTTOM_GAP_PX : expandedBottom;
+  jogRectCache.acceptLeft = left;
+  jogRectCache.acceptTop = top - JOG_ACCEPT_EXPAND_UP_PX;
+  jogRectCache.acceptRight = left + width;
+  jogRectCache.acceptBottom = Math.max(zoneBottom, Math.min(expandedBottom, screenBottomLimit));
+
   jogRectCache.valid = true;
 }
 
@@ -588,6 +611,89 @@ function bindJogControls() {
 }
 
 /**
+ * 受付展開帯の開始判定で他要素のタッチを奪わないための target 除外判定
+ * （ユーティリティドック・デバッグボタン／パネル・モーダル・汎用ボタン類は素通しする）
+ * @param {EventTarget|null} target
+ * @returns {boolean} 除外対象なら true
+ */
+function isJogAcceptExcludedTarget(target) {
+  if (!target || typeof target.closest !== 'function') return true;
+  return Boolean(target.closest(
+    'button, [role="button"], input, textarea, select, a, .action-btn, #utility-dock, #btn-debug, #debug-panel, #overlay-modal'
+  ));
+}
+
+/**
+ * 点が受付展開帯（展開矩形のうちゾーン矩形の上下外側）にあるか判定
+ * ※ゾーン矩形内は #jog-zone 自身の既存ハンドラが処理するため対象外。横方向はゾーン幅と同一範囲のみ
+ * @param {number} clientX
+ * @param {number} clientY
+ * @returns {boolean}
+ */
+function isInJogAcceptBand(clientX, clientY) {
+  if (!jogRectCache.valid) return false;
+  const x = safeFinite(clientX, NaN);
+  const y = safeFinite(clientY, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (x < jogRectCache.acceptLeft || x > jogRectCache.acceptRight) return false;
+  if (y < jogRectCache.acceptTop || y > jogRectCache.acceptBottom) return false;
+  const zoneTop = jogRectCache.top;
+  const zoneBottom = jogRectCache.top + jogRectCache.height;
+  return y < zoneTop || y > zoneBottom;
+}
+
+/**
+ * 受付展開帯（ゾーン上下の表示外マージン）からのジョグ開始を document キャプチャ段で拾う（案B）
+ * ゾーン内タッチは既存の #jog-zone ハンドラへ委ね、ここでは展開帯のみを既存開始経路 beginJogAt へ合流させる。
+ * ドラッグ中の移動はタッチ開始要素（キャンバス等）へ配送されるため window 段で追跡し、
+ * ゾーン開始タッチの移動は対象要素判定で除外して二重更新を防ぐ。終了は既存の全指フェイルセーフが担う。
+ */
+function bindJogExpandedAccept() {
+  document.addEventListener('touchstart', (e) => {
+    if (!canAcceptGameplayInput()) return;
+    if (!jogRectCache.valid) refreshInputRects();
+    if (!e.changedTouches || e.changedTouches.length === 0) return;
+    const t = e.changedTouches[0];
+    if (!isInJogAcceptBand(t.clientX, t.clientY)) return;
+    if (isJogAcceptExcludedTarget(e.target)) return;
+
+    lastTouchTimeMs = Date.now();
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+
+    // 単一操作指追跡＋幽霊タッチ ID 自己修復（ゾーン側ハンドラと同一規律）
+    if (jogTouchId !== null) {
+      if (findTouchById(e.touches, jogTouchId)) return;
+      cancelJog();
+    }
+    jogTouchId = t.identifier;
+    beginJogAt(t.clientX, t.clientY);
+  }, { passive: false, capture: true });
+
+  window.addEventListener('touchmove', (e) => {
+    if (jogTouchId === null) return;
+    if (uiRefs.jogZone && e.target && uiRefs.jogZone.contains(e.target)) return;
+    const t = findTouchById(e.changedTouches, jogTouchId);
+    if (!t) return;
+    if (e.cancelable) e.preventDefault();
+    updateJogFromClientPoint(t.clientX, t.clientY);
+  }, { passive: false });
+
+  // PC ブラウザ確認用マウス操作（タッチ経路と同一判定に揃える）
+  document.addEventListener('mousedown', (e) => {
+    if (isGhostMouseEvent() || e.button !== 0) return;
+    if (!canAcceptGameplayInput()) return;
+    if (!jogRectCache.valid) refreshInputRects();
+    if (!isInJogAcceptBand(e.clientX, e.clientY)) return;
+    if (isJogAcceptExcludedTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    jogMouseActive = true;
+    beginJogAt(e.clientX, e.clientY);
+  }, { capture: true });
+}
+
+/**
  * ジャンプ＆パンチボタンへ独立指IDマルチタッチ＆マウスイベントをバインド（幽霊タッチ ID 自己修復付）
  */
 function bindActionButtons() {
@@ -794,6 +900,7 @@ export function initInput() {
 
   bindIOSGestureMask();
   bindJogControls();
+  bindJogExpandedAccept();
   bindActionButtons();
   bindKeyboardControls();
   bindGlobalCancelFailsafes();
