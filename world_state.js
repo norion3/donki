@@ -1,7 +1,8 @@
 /**
  * world_state.js
- * @version v1.8 (Single-Punch Sequence Counter for 2-Hit Spiky Tracking - Phase 3)
+ * @version v1.9 (Ladder Context Flags for Context-Dependent Snap - Phase 1)
  * @changes
+ *   - 文脈依存スナップ（案A-2）Phase 1: player へはしご文脈フラグ ladderCtxUp / ladderCtxDown（初期値 false）を追加。player_ctrl.js が毎物理フレーム「その方向の吸着が入力条件を除いて実際に成立しうるか」を算出して公開し、input.js がスナップ境界の切替に参照する。初期値の追加のみで、本ファイル起因の挙動変化はない
  *   - stageRuntime へ 1 パンチ 1 ヒット判定用の連番カウンタ punchSeq（初期値 0）を追加し、purgeWorldState() および prepareStageState() で確実に 0 リセット
  *
  * Tier 1 基盤モジュール：全モジュールが共有する単一状態ストア（SSOT）・配列インプレース管理・スコア連携
@@ -115,6 +116,9 @@ export const player = {
   grounded: true,
   currentFloorIdx: 0,
   onLadder: null,
+  /** はしご文脈フラグ（player_ctrl が毎物理フレーム算出・公開。input.js の文脈依存スナップ境界切替用） */
+  ladderCtxUp: false,
+  ladderCtxDown: false,
   onElevator: null,
   isCrouching: false,
 

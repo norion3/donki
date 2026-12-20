@@ -1,7 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.22 (Ladder Grab Gate Tuning for Dominant-Axis Snap - Input Correction Phase 2)
+ * @version v1.23 (Ladder Context Flags Publication for Context-Dependent Snap - Phase 1)
  * @changes
+ *   - 文脈依存スナップ（案A-2）Phase 1: はしご文脈フラグ ladderCtxUp / ladderCtxDown の算出・公開を追加（updateLadderContextFlags）。吸着判定と同一条件から入力条件（|my| ゲート・角度比ゲート・my の符号）を除いた鏡像評価で、半径は吸着半径 LADDER_GRAB_RADIUS_X を流用し広げない。下方向は上端 ±0.45u 帯・静的 yTop・上端接続必須という下降吸着の非対称条件をそのまま評価する。昇降中は両フラグ常時 ON。フラグの追加のみで、吸着・移動の既存挙動は一切変えない（input.js v1.9 が Phase 2 で参照する）
  *   - 入力補正 A2 Phase 2（input.js v1.6 の支配軸スナップ前提）: はしご吸着の強度ゲートを 0.48 → 0.35 へ緩和し LADDER_GRAB_MIN_INPUT として定数化（浅い倒し dist≒12.6px から吸着可能に。反転再吸着の免除判定も同値へ統一）／空中吸着ゲート vy<=1.2 → 3.0 へ緩和しジャンプ頂点手前から取り付けるよう改善（P5）／吸着時の中心 x 寄せ expLerp rate 16 → 24 へ高速化し横滑りの持続を約 0.19 秒 → 約 0.125 秒へ短縮（P4）
  *   - コンベア逆らい登りの緩和分岐（角度比 0.54・半径 0.44 の別経路）を標準条件へ統合して削除。A2 スナップ下ではジョグ入力で mx=0 または my=0 のいずれかとなり緩和経路が標準経路を上回る場面が消滅し、キーボード斜め（±1）でも角度比は 1.0 で標準経路が成立するため、削除による挙動変化はない
  *   - はしご反転時の引っかかり修正（Phase 1）: 登り切り／降り切り直後の再吸着クールダウンについて、反転方向（来た方向へ戻る入力）の再吸着を免除（lastExitedLadderDir で離脱方向を記録。連続昇降防止はロック側で担保）／吸着半径 LADDER_GRAB_RADIUS_X を 0.54 → 0.64 へ拡大し、見た目の重なり開始距離（約0.63）との死帯を解消
@@ -158,6 +159,54 @@ function isNearAnyFloorLadder(stageDef, floorIdx, x) {
     }
   }
   return false;
+}
+
+/**
+ * はしご文脈フラグ（ladderCtxUp / ladderCtxDown）の算出・公開（文脈依存スナップ用）
+ * 「その方向の吸着が、入力条件（|my| ゲート・角度比ゲート・my の符号）を除いて実際に成立しうるか」を、
+ * updatePlayer 内のはしご吸着チェックと同一条件で鏡像評価する。判定の SSOT は吸着側に置き、
+ * input.js は公開されたフラグでスナップ境界を選ぶだけにする。
+ * 昇降中は両方向とも文脈あり（境界は上下とも現行値になり、昇降中の挙動は完全同一）。
+ * @param {object} stageDef
+ * @param {number} simTimeSec
+ * @param {boolean} canJumpAndLadder
+ */
+function updateLadderContextFlags(stageDef, simTimeSec, canJumpAndLadder) {
+  if (player.onLadder) {
+    player.ladderCtxUp = true;
+    player.ladderCtxDown = true;
+    return;
+  }
+  let ctxUp = false;
+  let ctxDown = false;
+  if (canJumpAndLadder && player.vy <= 3.0 && stageDef && Array.isArray(stageDef.ladders)) {
+    const ladders = stageDef.ladders;
+    for (let i = 0; i < ladders.length; i++) {
+      const lad = ladders[i];
+      if (Math.abs(player.x - lad.x) >= LADDER_GRAB_RADIUS_X) continue;
+      // 再吸着 CD 中のはしごは、反転免除に当たる方向だけ文脈が立つ（吸着側のスキップ条件の方向別鏡像）
+      const cdBlocksUp = ladderRegrabCooldown > 0 && lad === lastExitedLadder && lastExitedLadderDir !== -1;
+      const cdBlocksDown = ladderRegrabCooldown > 0 && lad === lastExitedLadder && lastExitedLadderDir !== 1;
+      if (!ctxUp && !cdBlocksUp && ladderContinueLockDir !== 1) {
+        const curTopY = getLadderCurrentTopY(lad, simTimeSec);
+        if (player.y >= lad.yBottom - 0.35 && player.y <= curTopY - 0.20) {
+          ctxUp = true;
+        }
+      }
+      if (!ctxDown && !cdBlocksDown && ladderContinueLockDir !== -1) {
+        if (
+          isLadderConnectedToTop(lad, simTimeSec) &&
+          player.y >= lad.yTop - 0.45 &&
+          player.y <= lad.yTop + 0.45
+        ) {
+          ctxDown = true;
+        }
+      }
+      if (ctxUp && ctxDown) break;
+    }
+  }
+  player.ladderCtxUp = ctxUp;
+  player.ladderCtxDown = ctxDown;
 }
 
 /**
@@ -923,6 +972,9 @@ export function updatePlayer(dt) {
       }
     }
   }
+
+  // はしご文脈フラグの算出・公開（文脈依存スナップ用。この時点の状態で、直後の吸着判定と同一条件を鏡像評価）
+  updateLadderContextFlags(stageDef, simTimeSec, canJumpAndLadder);
 
   // --------------------------------------------------------------------------
   // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・連続昇降ロック付）
