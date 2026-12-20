@@ -1,7 +1,8 @@
 /**
  * player_ctrl.js
- * @version v1.20 (Final Rivet Score Vertical Separation from LOOP CLEAR - Phase 3)
+ * @version v1.21 (Ladder Regrab Reversal Exemption & Grab Radius - Phase 1)
  * @changes
+ *   - はしご反転時の引っかかり修正（Phase 1）: 登り切り／降り切り直後の再吸着クールダウンについて、反転方向（来た方向へ戻る入力）の再吸着を免除（lastExitedLadderDir で離脱方向を記録。連続昇降防止はロック側で担保）／吸着半径 LADDER_GRAB_RADIUS_X を 0.54 → 0.64 へ拡大し、見た目の重なり開始距離（約0.63）との死帯を解消
  *   - checkPlayerRivetPull() にて、最終 8 本目杭（isFinalRivet）のスコア表示高さのみ r.y + 0.35 → r.y - 0.50 へ調整し、100m 崩落時の LOOP CLEAR 表示との重なりを全機種で完全分離（1〜7 本目は従来の r.y + 0.35 を維持）
  *
  * Tier 3 業務モジュール：プレイヤー移動・アクション・地形ギミック連動・勝敗確定遷移
@@ -116,11 +117,13 @@ let stepSoundTimer = 0;
 
 /** パンチ先行入力バッファ（0.14 秒）・はしご吸着半径／ジェスチャー抑止半径・再吸着保護 */
 const PLAYER_PUNCH_BUFFER_TIME = 0.14;
-const LADDER_GRAB_RADIUS_X = 0.54;
+const LADDER_GRAB_RADIUS_X = 0.64;
 const LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64;
 const LADDER_REGRAB_COOLDOWN_SEC = 0.22;
 let punchBufferTimer = 0;
 let lastExitedLadder = null;
+/** 直前の離脱方向（+1: 上端側へ離脱 / -1: 下端側へ離脱 / 0: ジャンプ脱出等）。反転方向の再吸着 CD 免除判定用 */
+let lastExitedLadderDir = 0;
 let ladderRegrabCooldown = 0;
 
 /** 登り切り・降り切り・横離脱後の上下押しっぱなし連続昇降ロック（0:解除 / +1:上ロック / -1:下ロック） */
@@ -349,6 +352,7 @@ function warpPlayerToSafeRecovery() {
   stepSoundTimer = 0;
   punchBufferTimer = 0;
   lastExitedLadder = null;
+  lastExitedLadderDir = 0;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
 
@@ -387,6 +391,7 @@ function finalizeGameOver(knockDir, fromAbyss = false) {
   player.punchTimer = 0;
   punchBufferTimer = 0;
   lastExitedLadder = null;
+  lastExitedLadderDir = 0;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
   isKnockbackFalling = false;
@@ -470,6 +475,7 @@ export function hurtPlayer(knockDir = 0, options = {}) {
   gameState.shakeTimer = 0.24;
   punchBufferTimer = 0;
   lastExitedLadder = null;
+  lastExitedLadderDir = 0;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
 
@@ -560,6 +566,7 @@ export function triggerStageClear() {
   player.punchTimer = 0;
   punchBufferTimer = 0;
   lastExitedLadder = null;
+  lastExitedLadderDir = 0;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
   isKnockbackFalling = false;
@@ -666,6 +673,7 @@ export function triggerRivetCollapseClear() {
   player.punchTimer = 0;
   punchBufferTimer = 0;
   lastExitedLadder = null;
+  lastExitedLadderDir = 0;
   ladderRegrabCooldown = 0;
   ladderContinueLockDir = 0;
   isKnockbackFalling = false;
@@ -818,6 +826,7 @@ export function updatePlayer(dt) {
     lastPlayerStageDef = stageDef;
     punchBufferTimer = 0;
     lastExitedLadder = null;
+    lastExitedLadderDir = 0;
     ladderRegrabCooldown = 0;
     ladderContinueLockDir = 0;
     isKnockbackFalling = false;
@@ -845,6 +854,7 @@ export function updatePlayer(dt) {
     ladderRegrabCooldown = Math.max(0, ladderRegrabCooldown - safeDt);
     if (ladderRegrabCooldown <= 0) {
       lastExitedLadder = null;
+      lastExitedLadderDir = 0;
     }
   }
   if (player.punchTimer > 0) player.punchTimer = Math.max(0, player.punchTimer - safeDt);
@@ -930,10 +940,14 @@ export function updatePlayer(dt) {
     player.vy <= 1.2
   ) {
     const passStandardAngle = absMy >= absMx * 0.72;
+    // 反転方向（来た方向へ戻る入力）の再吸着は CD 免除（連続昇降防止はロック側で担保）
+    const isReversalRegrab =
+      (lastExitedLadderDir === 1 && my < -0.48) ||
+      (lastExitedLadderDir === -1 && my > 0.48);
     const ladders = stageDef.ladders;
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
-      if (ladderRegrabCooldown > 0 && lad === lastExitedLadder) continue;
+      if (ladderRegrabCooldown > 0 && lad === lastExitedLadder && !isReversalRegrab) continue;
       const distToLadderX = Math.abs(player.x - lad.x);
       if (distToLadderX >= LADDER_GRAB_RADIUS_X) continue;
 
@@ -1016,6 +1030,7 @@ export function updatePlayer(dt) {
 
       player.onLadder = null;
       lastExitedLadder = lad;
+      lastExitedLadderDir = 0;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 0;
       player.vx = mx * 4.4;
@@ -1045,6 +1060,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       punchBufferTimer = 0;
       lastExitedLadder = lad;
+      lastExitedLadderDir = 1;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 1;
       player.grounded = true;
@@ -1057,6 +1073,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       punchBufferTimer = 0;
       lastExitedLadder = lad;
+      lastExitedLadderDir = -1;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = -1;
       player.grounded = true;
@@ -1077,6 +1094,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       punchBufferTimer = 0;
       lastExitedLadder = lad;
+      lastExitedLadderDir = 1;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = 1;
       player.grounded = true;
@@ -1098,6 +1116,7 @@ export function updatePlayer(dt) {
       player.onLadder = null;
       punchBufferTimer = 0;
       lastExitedLadder = lad;
+      lastExitedLadderDir = -1;
       ladderRegrabCooldown = LADDER_REGRAB_COOLDOWN_SEC;
       ladderContinueLockDir = -1;
       player.grounded = true;
