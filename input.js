@@ -1,7 +1,8 @@
 /**
  * input.js
- * @version v1.6 (Dominant-Axis Snap with Hysteresis & Analog Magnitude Hold - Input Correction Phase 1)
+ * @version v1.7 (Asymmetric Snap Hysteresis: Easy Vertical Entry, Sticky Vertical Exit)
  * @changes
+ *   - 主軸切替ヒステリシスの非対称化: 横→縦の切替を θ < JOG_SNAP_BOUNDARY_DEG − JOG_SNAP_ENTER_Y_OFFSET_DEG（50° − 0° ＝ 50°、公称境界そのもの）へ寄せ、歩行中から斜め上 46〜50° へ倒しても縦主軸へ切り替わってはしごを掴めるようにした。縦→横の離脱は θ > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_EXIT_Y_OFFSET_DEG（50° + 5° ＝ 55°）のまま維持し、掴んだ後のブレ耐性は現行どおり。入り 50°／離脱 55° の 5° 帯が発振防止帯として働く。中立（主軸なし）からの判定は従来どおり θ ≤ 50° で縦。旧 JOG_SNAP_HYSTERESIS_DEG（±5° 対称）は廃止し、縦入りオフセット（JOG_SNAP_ENTER_Y_OFFSET_DEG）と横離脱オフセット（JOG_SNAP_EXIT_Y_OFFSET_DEG）を分離して実機で個別に微調整可能な形にした
  *   - 入力補正 A2 Phase 1: 仮想ジョグ出力段へ支配軸スナップ（垂直境界 50°・ヒステリシス ±5°、JOG_SNAP_BOUNDARY_DEG / JOG_SNAP_HYSTERESIS_DEG で調整可）を追加し、意図を上下左右の主軸へ確定させて副軸を 0 化。主軸の大きさ（倒し量＝速度）は現行写像のまま保持し、歩行速度・コンベア静止・空中制御のアナログ調整を維持。斜め漏れ（両軸同時出力の帯）を解消し、はしご吸着・しゃがみ・横離脱の意図判定を主軸へ一本化
  *   - ノブ表示へ副軸 35% 減衰（JOG_KNOB_SUB_AXIS_ATTEN）のソフト十字ガイドを追加。4 方向ドットはスナップ後値で純十字点灯（setJogDotsState は従来どおり）。主軸状態 jogPrimaryAxis はデッドゾーン・cancelJog・resetInputState で null 化
  *   - 仮想ジョグを固定中心ベース＋ステートレス GPU transform ソフト追従方式（JOG_DEADZONE_PX = 4.0・JOG_EFFECTIVE_MAX_PX = 28.0・JOG_SOFT_FOLLOW_MAX_PX = 12.0）へ変更し、再タッチ時の初動引っかかり・画面左端詰まり・原点ドリフトを解消
@@ -33,9 +34,10 @@ const JOG_EFFECTIVE_MAX_PX = 28.0;
 const JOG_EFFECTIVE_RATIO = 0.70;
 const JOG_SOFT_FOLLOW_MAX_PX = 12.0;
 
-/** 支配軸スナップ: 垂直境界（度）・切替ヒステリシス（度）・ノブ副軸減衰率（実機感触で微調整可） */
+/** 支配軸スナップ: 垂直境界（度）・縦入りオフセット（度、横→縦は境界−この値）・横離脱オフセット（度、縦→横は境界＋この値）・ノブ副軸減衰率（実機感触で微調整可） */
 const JOG_SNAP_BOUNDARY_DEG = 50;
-const JOG_SNAP_HYSTERESIS_DEG = 5;
+const JOG_SNAP_ENTER_Y_OFFSET_DEG = 0;
+const JOG_SNAP_EXIT_Y_OFFSET_DEG = 5;
 const JOG_KNOB_SUB_AXIS_ATTEN = 0.35;
 
 /** タッチ直後のゴーストマウスイベント遮断窓（ms） */
@@ -290,13 +292,13 @@ function updateJogFromClientPoint(clientX, clientY) {
     const ax = applyAxisDeadzone(sx);
     const ay = applyAxisDeadzone(sy);
 
-    // 支配軸スナップ：垂直からの角度で主軸を確定（境界 50°・ヒステリシス ±5°で切替チラつき防止）。
+    // 支配軸スナップ：垂直からの角度で主軸を確定（非対称ヒステリシス：横→縦は境界 50° そのもの、縦→横は 55° で切替チラつき防止）。
     // 主軸成分は現行写像のまま保持し（ヒステリシス過剰帯では写像成分で滑らかに減衰）、副軸のみ 0 化する。
     const thetaVDeg = Math.atan2(Math.abs(nx), Math.abs(ny)) * (180 / Math.PI);
     if (jogPrimaryAxis === 'y') {
-      if (thetaVDeg > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_HYSTERESIS_DEG) jogPrimaryAxis = 'x';
+      if (thetaVDeg > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_EXIT_Y_OFFSET_DEG) jogPrimaryAxis = 'x';
     } else if (jogPrimaryAxis === 'x') {
-      if (thetaVDeg < JOG_SNAP_BOUNDARY_DEG - JOG_SNAP_HYSTERESIS_DEG) jogPrimaryAxis = 'y';
+      if (thetaVDeg < JOG_SNAP_BOUNDARY_DEG - JOG_SNAP_ENTER_Y_OFFSET_DEG) jogPrimaryAxis = 'y';
     } else {
       jogPrimaryAxis = thetaVDeg <= JOG_SNAP_BOUNDARY_DEG ? 'y' : 'x';
     }
