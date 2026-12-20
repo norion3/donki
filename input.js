@@ -1,7 +1,9 @@
 /**
  * input.js
- * @version v1.5 (Fixed-Center Jog with Stateless GPU Soft-Follow, Zero-Reflow Retouch & Ghost-Touch Self-Healing - Phase 2)
+ * @version v1.6 (Dominant-Axis Snap with Hysteresis & Analog Magnitude Hold - Input Correction Phase 1)
  * @changes
+ *   - 入力補正 A2 Phase 1: 仮想ジョグ出力段へ支配軸スナップ（垂直境界 50°・ヒステリシス ±5°、JOG_SNAP_BOUNDARY_DEG / JOG_SNAP_HYSTERESIS_DEG で調整可）を追加し、意図を上下左右の主軸へ確定させて副軸を 0 化。主軸の大きさ（倒し量＝速度）は現行写像のまま保持し、歩行速度・コンベア静止・空中制御のアナログ調整を維持。斜め漏れ（両軸同時出力の帯）を解消し、はしご吸着・しゃがみ・横離脱の意図判定を主軸へ一本化
+ *   - ノブ表示へ副軸 35% 減衰（JOG_KNOB_SUB_AXIS_ATTEN）のソフト十字ガイドを追加。4 方向ドットはスナップ後値で純十字点灯（setJogDotsState は従来どおり）。主軸状態 jogPrimaryAxis はデッドゾーン・cancelJog・resetInputState で null 化
  *   - 仮想ジョグを固定中心ベース＋ステートレス GPU transform ソフト追従方式（JOG_DEADZONE_PX = 4.0・JOG_EFFECTIVE_MAX_PX = 28.0・JOG_SOFT_FOLLOW_MAX_PX = 12.0）へ変更し、再タッチ時の初動引っかかり・画面左端詰まり・原点ドリフトを解消
  *   - refreshInputRects() へ現在の追従シフト量（jogShiftX / jogShiftY）の逆補正による固定中心算出を追加し、beginJogAt() の毎タッチ同期リフローをキャッシュ未初期化時のみへ撤廃
  *   - ジョグ・ジャンプ・パンチ全 3 系統の touchstart へ、追跡中 ID が e.touches に存在しない場合に自動解放して新規タッチを受理する幽霊タッチ ID 自己修復ガードを追加
@@ -31,6 +33,11 @@ const JOG_EFFECTIVE_MAX_PX = 28.0;
 const JOG_EFFECTIVE_RATIO = 0.70;
 const JOG_SOFT_FOLLOW_MAX_PX = 12.0;
 
+/** 支配軸スナップ: 垂直境界（度）・切替ヒステリシス（度）・ノブ副軸減衰率（実機感触で微調整可） */
+const JOG_SNAP_BOUNDARY_DEG = 50;
+const JOG_SNAP_HYSTERESIS_DEG = 5;
+const JOG_KNOB_SUB_AXIS_ATTEN = 0.35;
+
 /** タッチ直後のゴーストマウスイベント遮断窓（ms） */
 const GHOST_MOUSE_GUARD_MS = 550;
 
@@ -53,6 +60,9 @@ let jogShiftX = 0;
 let jogShiftY = 0;
 let jogMoveX = 0;
 let jogMoveY = 0;
+
+/** 支配軸スナップの現在主軸（'x' | 'y' | null。デッドゾーン・キャンセル・リセットで null 化） */
+let jogPrimaryAxis = null;
 
 /** getBoundingClientRect() キャッシュ（リサイズ時および未初期化時のみ更新・毎タッチ同期リフロー撤廃） */
 const jogRectCache = {
@@ -260,24 +270,9 @@ function updateJogFromClientPoint(clientX, clientY) {
     }
   }
 
-  // ノブの視覚位置（ベース中心からの相対座標を visualMaxRadius 内へクランプ描画）
-  let knobDx = dx - jogShiftX;
-  let knobDy = dy - jogShiftY;
-  const knobDist = Math.hypot(knobDx, knobDy);
-  if (knobDist > visualMaxRadius && knobDist > 0.0001) {
-    const scale = visualMaxRadius / knobDist;
-    knobDx *= scale;
-    knobDy *= scale;
-  }
-
-  if (uiRefs.jogKnob) {
-    const rdx = Math.round(knobDx * 10) / 10;
-    const rdy = Math.round(knobDy * 10) / 10;
-    uiRefs.jogKnob.style.transform = `translate(calc(-50% + ${rdx}px), calc(-50% + ${rdy}px))`;
-  }
-
-  // 厳格計算順序：①円形デッドゾーン(4.0px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算
+  // 厳格計算順序：①円形デッドゾーン(4.0px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算 → ⑥支配軸スナップ（副軸 0 化・主軸量保持）
   if (dist <= JOG_DEADZONE_PX) {
+    jogPrimaryAxis = null;
     jogMoveX = 0;
     jogMoveY = 0;
   } else {
@@ -295,8 +290,45 @@ function updateJogFromClientPoint(clientX, clientY) {
     const ax = applyAxisDeadzone(sx);
     const ay = applyAxisDeadzone(sy);
 
-    jogMoveX = clamp(ax * mag, -1, 1);
-    jogMoveY = clamp(ay * mag, -1, 1);
+    // 支配軸スナップ：垂直からの角度で主軸を確定（境界 50°・ヒステリシス ±5°で切替チラつき防止）。
+    // 主軸成分は現行写像のまま保持し（ヒステリシス過剰帯では写像成分で滑らかに減衰）、副軸のみ 0 化する。
+    const thetaVDeg = Math.atan2(Math.abs(nx), Math.abs(ny)) * (180 / Math.PI);
+    if (jogPrimaryAxis === 'y') {
+      if (thetaVDeg > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_HYSTERESIS_DEG) jogPrimaryAxis = 'x';
+    } else if (jogPrimaryAxis === 'x') {
+      if (thetaVDeg < JOG_SNAP_BOUNDARY_DEG - JOG_SNAP_HYSTERESIS_DEG) jogPrimaryAxis = 'y';
+    } else {
+      jogPrimaryAxis = thetaVDeg <= JOG_SNAP_BOUNDARY_DEG ? 'y' : 'x';
+    }
+
+    if (jogPrimaryAxis === 'y') {
+      jogMoveX = 0;
+      jogMoveY = clamp(ay * mag, -1, 1);
+    } else {
+      jogMoveX = clamp(ax * mag, -1, 1);
+      jogMoveY = 0;
+    }
+  }
+
+  // ノブの視覚位置（ベース中心からの相対座標を visualMaxRadius 内へクランプ描画＋主軸確定時は副軸 35% 減衰のソフト十字ガイド）
+  let knobDx = dx - jogShiftX;
+  let knobDy = dy - jogShiftY;
+  const knobDist = Math.hypot(knobDx, knobDy);
+  if (knobDist > visualMaxRadius && knobDist > 0.0001) {
+    const scale = visualMaxRadius / knobDist;
+    knobDx *= scale;
+    knobDy *= scale;
+  }
+  if (jogPrimaryAxis === 'y') {
+    knobDx *= JOG_KNOB_SUB_AXIS_ATTEN;
+  } else if (jogPrimaryAxis === 'x') {
+    knobDy *= JOG_KNOB_SUB_AXIS_ATTEN;
+  }
+
+  if (uiRefs.jogKnob) {
+    const rdx = Math.round(knobDx * 10) / 10;
+    const rdy = Math.round(knobDy * 10) / 10;
+    uiRefs.jogKnob.style.transform = `translate(calc(-50% + ${rdx}px), calc(-50% + ${rdy}px))`;
   }
 
   syncDirectionalInput();
@@ -324,6 +356,7 @@ function cancelJog() {
   jogMouseActive = false;
   jogMoveX = 0;
   jogMoveY = 0;
+  jogPrimaryAxis = null;
   resetJogVisual();
   syncDirectionalInput();
 }
@@ -404,6 +437,7 @@ export function resetInputState() {
   jogMouseActive = false;
   jogMoveX = 0;
   jogMoveY = 0;
+  jogPrimaryAxis = null;
 
   jumpTouchId = null;
   jumpMouseActive = false;
