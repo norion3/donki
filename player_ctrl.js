@@ -1,7 +1,9 @@
 /**
  * player_ctrl.js
- * @version v1.21 (Ladder Regrab Reversal Exemption & Grab Radius - Phase 1)
+ * @version v1.22 (Ladder Grab Gate Tuning for Dominant-Axis Snap - Input Correction Phase 2)
  * @changes
+ *   - 入力補正 A2 Phase 2（input.js v1.6 の支配軸スナップ前提）: はしご吸着の強度ゲートを 0.48 → 0.35 へ緩和し LADDER_GRAB_MIN_INPUT として定数化（浅い倒し dist≒12.6px から吸着可能に。反転再吸着の免除判定も同値へ統一）／空中吸着ゲート vy<=1.2 → 3.0 へ緩和しジャンプ頂点手前から取り付けるよう改善（P5）／吸着時の中心 x 寄せ expLerp rate 16 → 24 へ高速化し横滑りの持続を約 0.19 秒 → 約 0.125 秒へ短縮（P4）
+ *   - コンベア逆らい登りの緩和分岐（角度比 0.54・半径 0.44 の別経路）を標準条件へ統合して削除。A2 スナップ下ではジョグ入力で mx=0 または my=0 のいずれかとなり緩和経路が標準経路を上回る場面が消滅し、キーボード斜め（±1）でも角度比は 1.0 で標準経路が成立するため、削除による挙動変化はない
  *   - はしご反転時の引っかかり修正（Phase 1）: 登り切り／降り切り直後の再吸着クールダウンについて、反転方向（来た方向へ戻る入力）の再吸着を免除（lastExitedLadderDir で離脱方向を記録。連続昇降防止はロック側で担保）／吸着半径 LADDER_GRAB_RADIUS_X を 0.54 → 0.64 へ拡大し、見た目の重なり開始距離（約0.63）との死帯を解消
  *   - checkPlayerRivetPull() にて、最終 8 本目杭（isFinalRivet）のスコア表示高さのみ r.y + 0.35 → r.y - 0.50 へ調整し、100m 崩落時の LOOP CLEAR 表示との重なりを全機種で完全分離（1〜7 本目は従来の r.y + 0.35 を維持）
  *
@@ -118,6 +120,8 @@ let stepSoundTimer = 0;
 /** パンチ先行入力バッファ（0.14 秒）・はしご吸着半径／ジェスチャー抑止半径・再吸着保護 */
 const PLAYER_PUNCH_BUFFER_TIME = 0.14;
 const LADDER_GRAB_RADIUS_X = 0.64;
+/** はしご吸着に必要な上下入力の最小強度（支配軸スナップ前提で 0.48 → 0.35 へ緩和・実機感触で微調整可） */
+const LADDER_GRAB_MIN_INPUT = 0.35;
 const LADDER_GESTURE_SUPPRESS_RADIUS_X = 0.64;
 const LADDER_REGRAB_COOLDOWN_SEC = 0.22;
 let punchBufferTimer = 0;
@@ -908,14 +912,12 @@ export function updatePlayer(dt) {
     }
   }
 
-  // 50m 反転コンベアの現在向き・押し流し速度を先行取得（はしご吸着緩和と通常移動の両方で参照）
-  let currentConveyorDir = 0;
+  // 50m 反転コンベアの押し流し速度を先行取得（通常移動で参照）
   let currentConveyorVx = 0;
   if (player.grounded && !player.onLadder && !player.onElevator && stageRuntime.conveyorStates.length > 0) {
     for (let i = 0; i < stageRuntime.conveyorStates.length; i++) {
       const cs = stageRuntime.conveyorStates[i];
       if (cs.floorIdx === player.currentFloorIdx) {
-        currentConveyorDir = cs.dir;
         currentConveyorVx = cs.dir * cs.speed;
         break;
       }
@@ -923,27 +925,21 @@ export function updatePlayer(dt) {
   }
 
   // --------------------------------------------------------------------------
-  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・コンベア逆らい登り緩和＋連続昇降ロック付）
+  // 1) はしごのマグネット吸着チェック（固定＆50m 電動伸縮はしご両対応・連続昇降ロック付）
+  //    入力は支配軸スナップ済み（input.js v1.6）のため角度比ゲートは意図分離として自明に働く。
+  //    旧コンベア逆らい緩和分岐はスナップ下で標準条件を上回る場面が消滅したため統合・削除済み。
   // --------------------------------------------------------------------------
-  const isFightingConveyorClimb =
-    currentConveyorDir !== 0 &&
-    my > 0.48 &&
-    mx * currentConveyorDir < -0.15 &&
-    ladderContinueLockDir !== 1;
-  const outerLadderRatio = isFightingConveyorClimb ? 0.54 : 0.72;
-
   if (
     !player.onLadder &&
     canJumpAndLadder &&
-    absMy > 0.48 &&
-    absMy >= absMx * outerLadderRatio &&
-    player.vy <= 1.2
+    absMy > LADDER_GRAB_MIN_INPUT &&
+    absMy >= absMx * 0.72 &&
+    player.vy <= 3.0
   ) {
-    const passStandardAngle = absMy >= absMx * 0.72;
     // 反転方向（来た方向へ戻る入力）の再吸着は CD 免除（連続昇降防止はロック側で担保）
     const isReversalRegrab =
-      (lastExitedLadderDir === 1 && my < -0.48) ||
-      (lastExitedLadderDir === -1 && my > 0.48);
+      (lastExitedLadderDir === 1 && my < -LADDER_GRAB_MIN_INPUT) ||
+      (lastExitedLadderDir === -1 && my > LADDER_GRAB_MIN_INPUT);
     const ladders = stageDef.ladders;
     for (let i = 0; i < ladders.length; i++) {
       const lad = ladders[i];
@@ -951,16 +947,13 @@ export function updatePlayer(dt) {
       const distToLadderX = Math.abs(player.x - lad.x);
       if (distToLadderX >= LADDER_GRAB_RADIUS_X) continue;
 
-      const passConveyorRelaxedClimb = isFightingConveyorClimb && distToLadderX < 0.44;
-      if (!passStandardAngle && !passConveyorRelaxedClimb) continue;
-
       const curTopY = getLadderCurrentTopY(lad, simTimeSec);
       const topConnected = isLadderConnectedToTop(lad, simTimeSec);
 
       // 下から上へ登り始める
       if (
         ladderContinueLockDir !== 1 &&
-        my > 0.48 &&
+        my > LADDER_GRAB_MIN_INPUT &&
         player.y >= lad.yBottom - 0.35 &&
         player.y <= curTopY - 0.20
       ) {
@@ -978,11 +971,10 @@ export function updatePlayer(dt) {
         break;
       }
 
-      // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる・通常角度比 0.72 必須）
+      // 上階から下へ降り始める（伸縮はしごは上端接続中のみ降りられる）
       if (
-        passStandardAngle &&
         ladderContinueLockDir !== -1 &&
-        my < -0.48 &&
+        my < -LADDER_GRAB_MIN_INPUT &&
         topConnected &&
         player.y >= lad.yTop - 0.45 &&
         player.y <= lad.yTop + 0.45
@@ -1012,7 +1004,7 @@ export function updatePlayer(dt) {
     const curTopY = getLadderCurrentTopY(lad, simTimeSec);
     const topConnected = isLadderConnectedToTop(lad, simTimeSec);
 
-    player.x = expLerp(player.x, lad.x, 16, safeDt);
+    player.x = expLerp(player.x, lad.x, 24, safeDt);
     player.y += my * PLAYER_LADDER_SPEED * safeDt;
     clearDownGesture();
     player.wasFalling = false;
