@@ -1,7 +1,8 @@
 /**
  * input.js
- * @version v1.8 (Expanded Jog Accept Band: Vertical Touch Margin 30px, Display/Camera Untouched)
+ * @version v1.9 (Context-Dependent Snap Boundary by Ladder Context - Phase 2)
  * @changes
+ *   - 文脈依存スナップ（案A-2）Phase 2: 支配軸スナップの実効境界をはしご文脈で切り替える。player_ctrl.js（v1.23）が公開する文脈フラグ ladderCtxUp / ladderCtxDown を倒し方向（ny の符号）で参照し、文脈ありは現行境界 JOG_SNAP_BOUNDARY_DEG（50°）、平地は新規定数 JOG_SNAP_BOUNDARY_FLAT_DEG（40°・上下共用）とする（入り／離脱オフセットは文脈・方向共通で、平地は入り <40°／離脱 >45°）。平地の斜め上・斜め下 45° は横移動になって歩行が止まらず、はしご付近では現行どおり斜めで吸着する。実効境界が変化した瞬間（フラグの立ち上がり・立ち下がり／スティックを縦のまま上下半分へ回し込み参照フラグが切り替わったとき）に限り、主軸を中立規則で再判定して 40〜50° の粘着帯を残さない。はしご昇降中は両フラグ常時 ON のため現行と完全同一
  *   - 仮想ジョグ受付の上下展開（案B・受付分離）: #jog-zone の表示・実測 rect・botOccPx・カメラは一切変えず、タッチ受付判定だけを上下に広い「展開矩形」（上 +JOG_ACCEPT_EXPAND_UP_PX 15px／下 +JOG_ACCEPT_EXPAND_DOWN_PX 11px、帯別分岐なしの一元定数）へ分離した。標準帯で表示円外側マージンが上 15+15=30px・下 19+11=30px になり、真上・真下の表示外 +20/+30px タップでもジョグが開始する。展開矩形は refreshInputRects() でゾーン実測 rect から算出してキャッシュし、下端は画面下端から JOG_ACCEPT_SCREEN_BOTTOM_GAP_PX（10px）以上空けるようクランプする。開始判定は document キャプチャ段で、canAcceptGameplayInput() gate と他要素 target 除外（#utility-dock／#btn-debug／#debug-panel／#overlay-modal／button・[role="button"]・.action-btn 等）を通し、単一指追跡・幽霊タッチ ID 自己修復を含む既存の開始経路（beginJogAt）へ合流する。マウス経路も同一判定に揃えた。横方向の受付・ドラッグ中の追跡・入力写像は従来どおり（開始は touchstart／mousedown のみ）
  *   - 主軸切替ヒステリシスの非対称化: 横→縦の切替を θ < JOG_SNAP_BOUNDARY_DEG − JOG_SNAP_ENTER_Y_OFFSET_DEG（50° − 0° ＝ 50°、公称境界そのもの）へ寄せ、歩行中から斜め上 46〜50° へ倒しても縦主軸へ切り替わってはしごを掴めるようにした。縦→横の離脱は θ > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_EXIT_Y_OFFSET_DEG（50° + 5° ＝ 55°）のまま維持し、掴んだ後のブレ耐性は現行どおり。入り 50°／離脱 55° の 5° 帯が発振防止帯として働く。中立（主軸なし）からの判定は従来どおり θ ≤ 50° で縦。旧 JOG_SNAP_HYSTERESIS_DEG（±5° 対称）は廃止し、縦入りオフセット（JOG_SNAP_ENTER_Y_OFFSET_DEG）と横離脱オフセット（JOG_SNAP_EXIT_Y_OFFSET_DEG）を分離して実機で個別に微調整可能な形にした
  *   - 入力補正 A2 Phase 1: 仮想ジョグ出力段へ支配軸スナップ（垂直境界 50°・ヒステリシス ±5°、JOG_SNAP_BOUNDARY_DEG / JOG_SNAP_HYSTERESIS_DEG で調整可）を追加し、意図を上下左右の主軸へ確定させて副軸を 0 化。主軸の大きさ（倒し量＝速度）は現行写像のまま保持し、歩行速度・コンベア静止・空中制御のアナログ調整を維持。斜め漏れ（両軸同時出力の帯）を解消し、はしご吸着・しゃがみ・横離脱の意図判定を主軸へ一本化
@@ -16,6 +17,7 @@
 import { clamp, safeFinite } from './constants.js?v=1';
 import {
   gameState,
+  player,
   inputState,
   resetInputFields
 } from './world_state.js?v=1';
@@ -39,6 +41,8 @@ const JOG_SOFT_FOLLOW_MAX_PX = 12.0;
 const JOG_SNAP_BOUNDARY_DEG = 50;
 const JOG_SNAP_ENTER_Y_OFFSET_DEG = 0;
 const JOG_SNAP_EXIT_Y_OFFSET_DEG = 5;
+/** 文脈依存スナップ（案A-2）: 平地文脈（はしご吸着が成立しない場所）での垂直境界（度・上下共用）。はしご文脈では JOG_SNAP_BOUNDARY_DEG を使う */
+const JOG_SNAP_BOUNDARY_FLAT_DEG = 40;
 const JOG_KNOB_SUB_AXIS_ATTEN = 0.35;
 
 /** 受付展開（案B）: 表示・占有計算は不変のままタッチ受付だけをゾーン上下へ広げる展開量（px）。標準帯で表示円外側マージンが上 30px（既存 15 + 15）・下 30px（既存 19 + 11）になる量を帯別分岐なしで一元定数化 */
@@ -72,6 +76,9 @@ let jogMoveY = 0;
 
 /** 支配軸スナップの現在主軸（'x' | 'y' | null。デッドゾーン・キャンセル・リセットで null 化） */
 let jogPrimaryAxis = null;
+
+/** 前回スナップ判定で使った実効境界（度）。文脈切替の瞬間を検出して中立規則で再判定するために保持（主軸と同じ場所で null 化） */
+let jogSnapBoundaryDeg = null;
 
 /** getBoundingClientRect() キャッシュ（リサイズ時および未初期化時のみ更新・毎タッチ同期リフロー撤廃） */
 const jogRectCache = {
@@ -298,6 +305,7 @@ function updateJogFromClientPoint(clientX, clientY) {
   // 厳格計算順序：①円形デッドゾーン(4.0px) → ②完全リニア正規化(m^1.0) → ③正方形連続写像 → ④軸別デッドゾーン(±0.14) → ⑤大きさ乗算 → ⑥支配軸スナップ（副軸 0 化・主軸量保持）
   if (dist <= JOG_DEADZONE_PX) {
     jogPrimaryAxis = null;
+    jogSnapBoundaryDeg = null;
     jogMoveX = 0;
     jogMoveY = 0;
   } else {
@@ -315,16 +323,25 @@ function updateJogFromClientPoint(clientX, clientY) {
     const ax = applyAxisDeadzone(sx);
     const ay = applyAxisDeadzone(sy);
 
-    // 支配軸スナップ：垂直からの角度で主軸を確定（非対称ヒステリシス：横→縦は境界 50° そのもの、縦→横は 55° で切替チラつき防止）。
+    // 支配軸スナップ：垂直からの角度で主軸を確定（非対称ヒステリシス：横→縦は境界そのもの、縦→横は境界 +5° で切替チラつき防止）。
     // 主軸成分は現行写像のまま保持し（ヒステリシス過剰帯では写像成分で滑らかに減衰）、副軸のみ 0 化する。
+    // 文脈依存境界（案A-2）: 倒し方向側のはしご文脈フラグ（player_ctrl が公開）で実効境界を選ぶ。
+    // 文脈あり = JOG_SNAP_BOUNDARY_DEG（現行 50°）／平地 = JOG_SNAP_BOUNDARY_FLAT_DEG（40°）。
+    // 実効境界が変化した瞬間（フラグ変化／スティックを縦のまま上下半分へ回し込み参照フラグが切り替わったとき）に
+    // 限り、主軸を中立規則で再判定して 40〜50° の粘着帯を残さない。
     const thetaVDeg = Math.atan2(Math.abs(nx), Math.abs(ny)) * (180 / Math.PI);
-    if (jogPrimaryAxis === 'y') {
-      if (thetaVDeg > JOG_SNAP_BOUNDARY_DEG + JOG_SNAP_EXIT_Y_OFFSET_DEG) jogPrimaryAxis = 'x';
+    const snapCtx = ny >= 0 ? player.ladderCtxUp : player.ladderCtxDown;
+    const snapBoundaryDeg = snapCtx ? JOG_SNAP_BOUNDARY_DEG : JOG_SNAP_BOUNDARY_FLAT_DEG;
+    if (jogSnapBoundaryDeg !== null && jogSnapBoundaryDeg !== snapBoundaryDeg) {
+      jogPrimaryAxis = thetaVDeg <= snapBoundaryDeg ? 'y' : 'x';
+    } else if (jogPrimaryAxis === 'y') {
+      if (thetaVDeg > snapBoundaryDeg + JOG_SNAP_EXIT_Y_OFFSET_DEG) jogPrimaryAxis = 'x';
     } else if (jogPrimaryAxis === 'x') {
-      if (thetaVDeg < JOG_SNAP_BOUNDARY_DEG - JOG_SNAP_ENTER_Y_OFFSET_DEG) jogPrimaryAxis = 'y';
+      if (thetaVDeg < snapBoundaryDeg - JOG_SNAP_ENTER_Y_OFFSET_DEG) jogPrimaryAxis = 'y';
     } else {
-      jogPrimaryAxis = thetaVDeg <= JOG_SNAP_BOUNDARY_DEG ? 'y' : 'x';
+      jogPrimaryAxis = thetaVDeg <= snapBoundaryDeg ? 'y' : 'x';
     }
+    jogSnapBoundaryDeg = snapBoundaryDeg;
 
     if (jogPrimaryAxis === 'y') {
       jogMoveX = 0;
@@ -382,6 +399,7 @@ function cancelJog() {
   jogMoveX = 0;
   jogMoveY = 0;
   jogPrimaryAxis = null;
+  jogSnapBoundaryDeg = null;
   resetJogVisual();
   syncDirectionalInput();
 }
@@ -463,6 +481,7 @@ export function resetInputState() {
   jogMoveX = 0;
   jogMoveY = 0;
   jogPrimaryAxis = null;
+  jogSnapBoundaryDeg = null;
 
   jumpTouchId = null;
   jumpMouseActive = false;
